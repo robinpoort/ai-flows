@@ -318,8 +318,12 @@ folder shows what it holds ("1 waiting · 2 working") and turns its count blue w
 something in it needs you. Folding is remembered per browser. **Hide session**
 (under the open session, or right-click) drops one you are done with, even
 inside the time window: it stays away until you send it a new message or it
-asks you something new, and the toast offers **Undo**. Hiding only
-happens here; the session itself is untouched.
+asks you something new, and the toast offers **Undo**. A right-click on a
+folder's header hides every session it counts, on a session with subtasks it
+also offers to hide that one **with its subtasks** (wherever they are listed,
+except one that waits for you), and on their folded line just the subtasks;
+**Undo** brings the whole group back. Hiding only happens
+here; the sessions themselves are untouched.
 
 **Full view.** The list on the left keeps the session you picked (per tab,
 across reloads); when that one leaves the period, the one now in its place is

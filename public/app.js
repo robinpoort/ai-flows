@@ -569,6 +569,9 @@
   // the arrow keys (left folds, right unfolds) and the summary line for the
   // keyboard.
   const subsAttr = (r) => (r.subs ? ` data-subs="${esc(r.s.id)}" aria-expanded="${r.open}"` : '');
+  // The sessions a folder header or a folded line stands for, for the
+  // right-click menu.
+  const idsAttr = (items) => ` data-ids="${esc(items.map((x) => x.id).join(' '))}"`;
   const subToggle = (r) => (r.subs
     ? `<span class="subchev${r.open ? ' open' : ''}" data-act="subfold" data-sub="${esc(r.s.id)}" title="${r.open ? 'Hide subtasks' : 'Show subtasks'}">${ICON_CHEVRON}</span>`
     : '');
@@ -582,7 +585,7 @@
     const key = 'x:' + r.sum.id;
     return {
       key,
-      html: `<button type="button" class="${cls} sub last subsum${hot ? ' hot' : ''}" data-key="${esc(key)}" data-act="subfold" data-sub="${esc(r.sum.id)}" aria-expanded="false"><span class="subn">${n} ${n === 1 ? 'subtask' : 'subtasks'}</span>${sum ? `<span class="subsum-what">· ${esc(sum)}</span>` : ''}</button>`,
+      html: `<button type="button" class="${cls} sub last subsum${hot ? ' hot' : ''}" data-key="${esc(key)}" data-act="subfold" data-sub="${esc(r.sum.id)}" aria-expanded="false"${idsAttr(r.subs)}><span class="subn">${n} ${n === 1 ? 'subtask' : 'subtasks'}</span>${sum ? `<span class="subsum-what">· ${esc(sum)}</span>` : ''}</button>`,
     };
   }
 
@@ -613,7 +616,7 @@
       const key = `g:${list}:${g.key}`;
       out.push({
         key,
-        html: `<button type="button" class="${cls}${hot ? ' hot' : ''}" data-key="${esc(key)}" data-act="fold" data-fold="${esc(fold)}" aria-expanded="${open}" title="${esc(g.detail || g.name)}">${ICON_CHEVRON}<span class="fname">${esc(g.name)}</span><span class="count">${g.items.length}</span>${sum ? `<span class="fsum">${esc(sum)}</span>` : ''}</button>`,
+        html: `<button type="button" class="${cls}${hot ? ' hot' : ''}" data-key="${esc(key)}" data-act="fold" data-fold="${esc(fold)}" aria-expanded="${open}"${idsAttr(g.items)} title="${esc(g.detail || g.name)}">${ICON_CHEVRON}<span class="fname">${esc(g.name)}</span><span class="count">${g.items.length}</span>${sum ? `<span class="fsum">${esc(sum)}</span>` : ''}</button>`,
       });
       if (open) for (const r of nest(g.items)) out.push(r.sum ? subSummary(r, 'mrow') : card(r.s, r));
     }
@@ -1166,19 +1169,32 @@
   // something new.
   const ctx = document.getElementById('ctx');
   let ctxSid = null;
+  // The group the menu is about (folder, sub-tasks, or a session with them):
+  // its sessions as they were when it opened, and what to call it.
+  let ctxGroup = null;
 
   function closeCtx() {
     if (ctx.hidden) return;
     ctx.hidden = true;
     ctxSid = null;
+    ctxGroup = null;
   }
 
-  function openCtx(x, y, s, byKey) {
-    ctxSid = s.id;
-    const open = ctx.querySelector('[data-ctx="open"]');
-    open.hidden = !s.openUrl;
-    setText(open, `Open in ${appOf(s)}`);
-    setText(ctx.querySelector('[data-ctx="mark"]'), needsReading(s) ? 'Mark as read' : 'Mark as unread');
+  // s: the session of the row, if it is one. group: { ids, label, what } for
+  // a row that stands for more: hiding them all is one item of its own.
+  function openCtx(x, y, s, group, byKey) {
+    ctxSid = s ? s.id : null;
+    ctxGroup = group;
+    const item = (name) => ctx.querySelector(`[data-ctx="${name}"]`);
+    item('open').hidden = !s || !s.openUrl;
+    item('mark').hidden = item('close').hidden = !s;
+    ctx.querySelector('.ctx-sep').hidden = !s;
+    item('closeall').hidden = !group;
+    if (s) {
+      setText(item('open'), `Open in ${appOf(s)}`);
+      setText(item('mark'), needsReading(s) ? 'Mark as read' : 'Mark as unread');
+    }
+    if (group) setText(item('closeall'), group.label);
     ctx.hidden = false;
     const r = ctx.getBoundingClientRect();
     ctx.style.left = `${Math.max(4, Math.min(x, innerWidth - r.width - 4))}px`;
@@ -1187,24 +1203,46 @@
     (byKey ? ctx.querySelector('button:not([hidden])') : ctx).focus({ preventScroll: true });
   }
 
-  // kind: 'read', 'unread', 'closed' or 'open' (the undo of 'closed').
-  async function markSession(s, kind) {
-    try {
+  // False when the page has been locked in the meantime.
+  async function postMarks(ids, kind) {
+    for (let i = 0; i < ids.length; i += 200) {
       const r = await fetch('/api/mark', {
         method: 'POST',
         headers: apiHeaders({ 'X-AI-Flows': '1', 'Content-Type': 'application/json' }),
-        body: JSON.stringify({ id: s.id, mark: kind }),
+        body: JSON.stringify({ ids: ids.slice(i, i + 200), mark: kind }),
       });
-      if (r.status === 401) { showLocked(); return; }
+      if (r.status === 401) { showLocked(); return false; }
       if (!r.ok) throw new Error(String(r.status));
+    }
+    return true;
+  }
+
+  // Hide sessions, one or a whole group, until something new happens in them.
+  async function hideSessions(ids, what) {
+    try {
+      if (!(await postMarks(ids, 'closed'))) return;
       // Show it straight away; the next update from the server confirms it.
-      if (kind === 'closed') {
-        if (state) state.sessions = (state.sessions || []).filter((x) => x.id !== s.id);
-        render();
-        toast(`“${s.title}” hidden.`, { label: 'Undo', run: () => markSession(s, 'open') });
-        return;
-      }
-      if (kind === 'open') { toast('Restored.'); return; }
+      const gone = new Set(ids);
+      if (state) state.sessions = (state.sessions || []).filter((x) => !gone.has(x.id));
+      render();
+      toast(`${what} hidden.`, { label: 'Undo', run: () => showSessions(ids) });
+    } catch {
+      toast('Could not save the mark.');
+    }
+  }
+
+  async function showSessions(ids) {
+    try {
+      if (await postMarks(ids, 'open')) toast('Restored.');
+    } catch {
+      toast('Could not save the mark.');
+    }
+  }
+
+  // kind: 'read' or 'unread'.
+  async function markSession(s, kind) {
+    try {
+      if (!(await postMarks([s.id], kind))) return;
       const unread = kind === 'unread';
       if (!unread && (s.status === 'question' || s.status === 'permission')) { s.status = 'done'; s.question = null; }
       s.unread = unread && !['working', 'permission', 'question'].includes(s.status);
@@ -1218,19 +1256,60 @@
   document.addEventListener('contextmenu', (e) => {
     const el = e.target.closest('[data-key]');
     const s = el && /^[ms]:/.test(el.dataset.key) ? find(el.dataset.key.slice(2)) : null;
-    if (!s) { closeCtx(); return; }
+    const group = el ? ctxGroupOf(el, s) : null;
+    if (!s && !group) { closeCtx(); return; }
     e.preventDefault();
-    openCtx(e.clientX, e.clientY, s, e.pointerType === '');
+    openCtx(e.clientX, e.clientY, s, group, e.pointerType === '');
   });
+
+  // Every sub-task of a session, however deep and in whichever list, so the
+  // menu says the same in every view. Not one that waits for you: that should
+  // not go along unseen.
+  function subsOf(s) {
+    const all = (state && state.sessions) || [];
+    const seen = new Set([s.id]);
+    const out = [];
+    const below = (p) => {
+      if (!p.localId) return;
+      for (const k of all) {
+        if (k.parentLocalId !== p.localId || seen.has(k.id)) continue;
+        seen.add(k.id);
+        out.push(k);
+        below(k);
+      }
+    };
+    below(s);
+    return out.filter((k) => !asks(k));
+  }
+
+  // What a row stands for besides itself: a folder header for the sessions
+  // it counts, a folded line for its sub-tasks, and a session with sub-tasks
+  // for itself and those.
+  function ctxGroupOf(el, s) {
+    const ids = s ? subsOf(s).map((k) => k.id) : (el.dataset.ids || '').split(' ').filter((id) => find(id));
+    if (!ids.length) return null;
+    const n = ids.length;
+    const subs = `${n} ${n === 1 ? 'subtask' : 'subtasks'}`;
+    if (s) return { ids: [s.id, ...ids], label: `Hide with ${subs}`, what: `“${s.title}” and ${subs}` };
+    if (el.dataset.key.startsWith('x:')) {
+      const parent = find(el.dataset.key.slice(2));
+      return { ids, label: `Hide ${subs}`, what: `${subs}${parent ? ` of “${parent.title}”` : ''}` };
+    }
+    const all = `${n} ${n === 1 ? 'session' : 'sessions'}`;
+    const name = $('.fname', el);
+    return { ids, label: `Hide ${all}`, what: `${all}${name ? ` in “${name.textContent}”` : ''}` };
+  }
 
   ctx.addEventListener('click', (e) => {
     const b = e.target.closest('[data-ctx]');
     if (!b) return;
     const s = find(ctxSid);
+    const group = ctxGroup;
     closeCtx();
+    if (b.dataset.ctx === 'closeall') { if (group) hideSessions(group.ids, group.what); return; }
     if (!s) return;
     if (b.dataset.ctx === 'open') { seenHere(s); openSession(s); }
-    else if (b.dataset.ctx === 'close') markSession(s, 'closed');
+    else if (b.dataset.ctx === 'close') hideSessions([s.id], `“${s.title}”`);
     else markSession(s, needsReading(s) ? 'read' : 'unread');
   });
 
@@ -1310,7 +1389,7 @@
       if (s) markSession(s, needsReading(s) ? 'read' : 'unread');
     } else if (act === 'close') {
       const s = find(el.dataset.sid);
-      if (s) markSession(s, 'closed');
+      if (s) hideSessions([s.id], `“${s.title}”`);
     }
   });
 

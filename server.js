@@ -1842,21 +1842,26 @@ async function handleClaim(req, res) {
 // Mark a session from the right-click menu: read, unread, closed, or open
 // again (the undo of closed).
 const MARK_KINDS = ['read', 'unread', 'closed', 'open'];
+const MARK_MAX = 200; // sessions in one go
 async function handleMark(req, res) {
   if (!isAction(req)) { res.writeHead(403); return res.end(); }
   const body = await readJson(req);
-  const sid = body && typeof body.id === 'string' ? body.id : '';
+  // One session (id), or a group of them in one go (ids).
+  const ids = body && Array.isArray(body.ids) ? body.ids : [body && body.id];
   // { unread: true/false } is how pages from before "close" ask.
   const kind = body && typeof body.mark === 'string' ? body.mark
     : body && typeof body.unread === 'boolean' ? (body.unread ? 'unread' : 'read') : '';
-  if (!/^[A-Za-z0-9_-]{1,100}$/.test(sid) || !MARK_KINDS.includes(kind)) return sendJson(res, { error: 'Invalid' }, 400);
-  const m = { ...(marks.get(sid) || {}) };
+  const valid = (x) => typeof x === 'string' && /^[A-Za-z0-9_-]{1,100}$/.test(x);
+  if (!ids.length || ids.length > MARK_MAX || !ids.every(valid) || !MARK_KINDS.includes(kind)) return sendJson(res, { error: 'Invalid' }, 400);
   const now = Date.now();
-  if (kind === 'unread') m.unread = now;
-  else if (kind === 'read') { m.read = now; delete m.unread; }
-  else if (kind === 'closed') m.closed = now;
-  else delete m.closed;
-  if (Object.keys(m).length) marks.set(sid, m); else marks.delete(sid);
+  for (const sid of new Set(ids)) {
+    const m = { ...(marks.get(sid) || {}) };
+    if (kind === 'unread') m.unread = now;
+    else if (kind === 'read') { m.read = now; delete m.unread; }
+    else if (kind === 'closed') m.closed = now;
+    else delete m.closed;
+    if (Object.keys(m).length) marks.set(sid, m); else marks.delete(sid);
+  }
   saveMarks();
   pushStreams();
   sendJson(res, { ok: true, mark: kind });
