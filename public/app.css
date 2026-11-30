@@ -281,6 +281,14 @@ body.no-sessions .side { display: grid; place-items: center; border-right: 0; ba
 .srow.sub::before { width: 14px; height: 19px; border-bottom: 1.5px solid var(--tree); border-bottom-left-radius: 7px; }
 .srow.sub:not(.last)::after { bottom: -2px; }
 .stitle-line { display: flex; align-items: center; gap: 2px; min-width: 0; }
+
+/* A starred session (app.js): a small star after its title, everywhere. */
+.star-mark { flex: none; display: inline-grid; place-items: center; margin-left: 3px; color: var(--amber-fill); }
+.star-mark svg { width: 12px; height: 12px; display: block; }
+.mrow .star-mark svg { width: 11px; height: 11px; }
+.star-btn svg { color: var(--muted); }
+.star-btn[aria-pressed="true"] { border-color: color-mix(in srgb, var(--amber-fill) 45%, var(--line)); background: var(--amber-soft); }
+.star-btn[aria-pressed="true"] svg { color: var(--amber-fill); }
 .stitle-line .stitle { min-width: 0; }
 
 /* Folded: one line under the session instead of its sub-tasks. */

@@ -236,6 +236,10 @@
   // ---------------------------------------------------------------- buttons
 
   const ICON_OPEN = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M9 3h4v4M13 3 7.5 8.5M12 9.5V13H3V4h3.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+  // A starred session stays in the list, whatever the period (server.js).
+  const ICON_STAR = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1.75l1.93 3.92 4.32.63-3.13 3.05.74 4.3L8 11.62l-3.86 2.03.74-4.3L1.75 6.3l4.32-.63z" fill="currentColor" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/></svg>';
+  const ICON_STAR_OUTLINE = ICON_STAR.replace('fill="currentColor"', 'fill="none"');
+  const starMark = (s) => (s.starred ? `<span class="star-mark" title="Starred: stays in the list">${ICON_STAR}</span>` : '');
   const ICON_COPY = '<svg viewBox="0 0 16 16" aria-hidden="true"><rect x="5" y="5" width="8.5" height="8.5" rx="2" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M3 10.5V4a1.5 1.5 0 0 1 1.5-1.5H11" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>';
 
   function openButton(s, primary) {
@@ -320,7 +324,7 @@
       <div class="srow ${cls}" data-key="${esc(key)}">
         <button type="button" class="srow-main" data-act="select" data-sid="${esc(s.id)}" aria-current="${sel}"${subsAttr(r)}>
           <span class="sdot"></span>
-          <span class="stitle-line"><span class="stitle">${esc(s.title)}</span>${subToggle(r)}</span>
+          <span class="stitle-line"><span class="stitle">${esc(s.title)}</span>${starMark(s)}${subToggle(r)}</span>
           ${timeEl(when, 'compact')}
           <span class="sline">${esc(rowLine(s))}</span>
           <span class="smeta">${miniTools ? `<span class="stool">${esc(app)}</span>` : ''}${esc(folderName(s))} · ${esc(s.app)}${from ? ` · subtask of ${esc(from.title)}` : ''}</span>
@@ -441,6 +445,7 @@
   function detailActions(s) {
     return `${openButton(s, true)}
       <button type="button" class="btn" data-act="mark" data-sid="${esc(s.id)}">${needsReading(s) ? 'Mark as read' : 'Mark as unread'}</button>
+      <button type="button" class="btn star-btn" data-act="star" data-sid="${esc(s.id)}" aria-pressed="${!!s.starred}" title="${s.starred ? 'Remove the star' : 'Star it: it stays in the list, whatever the period'}">${s.starred ? ICON_STAR : ICON_STAR_OUTLINE}${s.starred ? 'Starred' : 'Star'}</button>
       <span class="spacer"></span>
       <button type="button" class="btn link" data-act="close" data-sid="${esc(s.id)}">Hide session</button>`;
   }
@@ -660,10 +665,10 @@
         : q.text.split('\n')[0];
     }
     const when = (s.question && s.question.ts) || (s.status === 'working' ? s.since : s.lastTs);
-    const tip = [s.title, s.project, s.app, s.unread ? 'not looked at yet' : st.label, s.question && s.question.text].filter(Boolean).join(' · ');
+    const tip = [s.title, s.project, s.app, s.unread ? 'not looked at yet' : st.label, s.starred && 'starred', s.question && s.question.text].filter(Boolean).join(' · ');
     const inner = `
       <span class="mdot"></span>
-      <span class="mmain"><span class="mhead"><span class="mtitle">${esc(s.title)}</span>${subToggle(r)}</span>${sub ? `<span class="msub">${esc(sub)}</span>` : ''}</span>
+      <span class="mmain"><span class="mhead"><span class="mtitle">${esc(s.title)}</span>${starMark(s)}${subToggle(r)}</span>${sub ? `<span class="msub">${esc(sub)}</span>` : ''}</span>
       ${miniTools ? `<span class="mtool">${esc(appOf(s))}</span>` : ''}
       ${timeEl(when, 'compact')}`;
     const html = s.openUrl
@@ -1270,12 +1275,13 @@
     ctxGroup = group;
     const item = (name) => ctx.querySelector(`[data-ctx="${name}"]`);
     item('open').hidden = !s || !s.openUrl;
-    item('mark').hidden = item('close').hidden = !s;
+    item('mark').hidden = item('star').hidden = item('close').hidden = !s;
     ctx.querySelector('.ctx-sep').hidden = !s;
     item('closeall').hidden = !group;
     if (s) {
       setText(item('open'), `Open in ${appOf(s)}`);
       setText(item('mark'), needsReading(s) ? 'Mark as read' : 'Mark as unread');
+      setText(item('star'), s.starred ? 'Remove star' : 'Star');
     }
     if (group) setText(item('closeall'), group.label);
     ctx.hidden = false;
@@ -1336,6 +1342,20 @@
     }
   }
 
+  // A star keeps a session in the list, whatever the period, until it is
+  // taken off again.
+  async function starSession(s) {
+    const on = !s.starred;
+    try {
+      if (!(await postMarks([s.id], on ? 'star' : 'unstar'))) return;
+      s.starred = on;
+      render();
+      toast(on ? `Starred “${s.title}”. It stays in the list.` : `Star taken off “${s.title}”.`);
+    } catch {
+      toast('Could not save the star.');
+    }
+  }
+
   document.addEventListener('contextmenu', (e) => {
     const el = e.target.closest('[data-key]');
     const s = el && /^[ms]:/.test(el.dataset.key) ? find(el.dataset.key.slice(2)) : null;
@@ -1368,8 +1388,11 @@
   // What a row stands for besides itself: a folder header for the sessions
   // it counts, a folded line for its sub-tasks, and a session with sub-tasks
   // for itself and those.
+  // Starred ones stay: hiding a whole group leaves them out (hiding one
+  // session itself still hides it).
   function ctxGroupOf(el, s) {
-    const ids = s ? subsOf(s).map((k) => k.id) : (el.dataset.ids || '').split(' ').filter((id) => find(id));
+    const keep = (k) => k && !k.starred;
+    const ids = s ? subsOf(s).filter(keep).map((k) => k.id) : (el.dataset.ids || '').split(' ').filter((id) => keep(find(id)));
     if (!ids.length) return null;
     const n = ids.length;
     const subs = `${n} ${n === 1 ? 'subtask' : 'subtasks'}`;
@@ -1393,6 +1416,7 @@
     if (!s) return;
     if (b.dataset.ctx === 'open') { seenHere(s); openSession(s); }
     else if (b.dataset.ctx === 'close') hideSessions([s.id], `“${s.title}”`);
+    else if (b.dataset.ctx === 'star') starSession(s);
     else markSession(s, needsReading(s) ? 'read' : 'unread');
   });
 
@@ -1470,6 +1494,9 @@
     } else if (act === 'mark') {
       const s = find(el.dataset.sid);
       if (s) markSession(s, needsReading(s) ? 'read' : 'unread');
+    } else if (act === 'star') {
+      const s = find(el.dataset.sid);
+      if (s) starSession(s);
     } else if (act === 'close') {
       const s = find(el.dataset.sid);
       if (s) hideSessions([s.id], `“${s.title}”`);

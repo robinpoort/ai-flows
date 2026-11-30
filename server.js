@@ -482,6 +482,7 @@ function scanTranscripts() {
   if (now - transcriptScanAt < 4000) return;
   transcriptScanAt = now;
   const next = new Map();
+  const starred = starredCliIds();
   let dirs = [];
   try { dirs = fs.readdirSync(PROJECTS_DIR); } catch {}
   for (const d of dirs) {
@@ -492,9 +493,17 @@ function scanTranscripts() {
       if (!f.endsWith('.jsonl')) continue;
       const fp = path.join(dp, f);
       const st = safeStat(fp);
-      if (!st || !st.isFile() || now - st.mtimeMs > KEEP_MS) continue;
+      if (!st || !st.isFile() || (now - st.mtimeMs > KEEP_MS && !starred.has(f.slice(0, -6)))) continue;
       next.set(f.slice(0, -6), { file: fp, mtimeMs: st.mtimeMs });
     }
+  }
+  // A starred app session that ran under several Claude Code ids: only the
+  // newest of its old transcripts, not one session per id.
+  for (const key of stars.keys()) {
+    const desk = desktopByLocal.get(key);
+    if (!desk) continue;
+    const mine = desk.cliIds.filter((id) => next.has(id)).sort((a, b) => next.get(b).mtimeMs - next.get(a).mtimeMs);
+    for (const id of mine.slice(1)) if (now - next.get(id).mtimeMs > KEEP_MS) next.delete(id);
   }
   transcriptIndex = next;
 }
@@ -626,14 +635,17 @@ function codexDatabase() {
 }
 
 // Subagents (source is a JSON object) belong to the thread that started them.
+// Starred threads (ids checked against CODEX_ID) come along whatever their age.
+const codexIn = (ids) => ids.map((id) => `'${id}'`).join(', ') || "''";
 const CODEX_QUERIES = [
-  (since) => `select id, rollout_path as rollout, cwd, title, name, source, originator, archived,
+  (since, ids) => `select id, rollout_path as rollout, cwd, title, name, source, originator, archived,
     coalesce(updated_at_ms, updated_at * 1000) as updatedAt from threads
-    where coalesce(updated_at_ms, updated_at * 1000) > ${since} and source not like '{%'
-    order by updatedAt desc limit 100`,
+    where (coalesce(updated_at_ms, updated_at * 1000) > ${since} or id in (${codexIn(ids)})) and source not like '{%'
+    order by updatedAt desc limit ${100 + ids.length}`,
   // Databases from older Codex versions lack some of those columns.
-  (since) => `select id, rollout_path as rollout, cwd, title, source, archived, updated_at * 1000 as updatedAt
-    from threads where updated_at * 1000 > ${since} and source not like '{%' order by updated_at desc limit 100`,
+  (since, ids) => `select id, rollout_path as rollout, cwd, title, source, archived, updated_at * 1000 as updatedAt
+    from threads where (updated_at * 1000 > ${since} or id in (${codexIn(ids)})) and source not like '{%'
+    order by updated_at desc limit ${100 + ids.length}`,
 ];
 
 // The database uses a write-ahead log. While Codex runs, a read-only reader
@@ -653,6 +665,7 @@ function scanCodex() {
   if (!db) { codexThreads = scanCodexFiles(now); return; }
   codexBusy = true;
   const since = Math.floor(now - KEEP_MS);
+  const starred = starredCodexIds();
   const finish = (rows) => {
     codexBusy = false;
     codexThreads = rows
@@ -661,7 +674,7 @@ function scanCodex() {
   };
   const attempt = (i) => {
     if (i >= CODEX_QUERIES.length) return finish(null);
-    execFile('/usr/bin/sqlite3', ['-readonly', '-json', codexTarget(db), CODEX_QUERIES[i](since)],
+    execFile('/usr/bin/sqlite3', ['-readonly', '-json', codexTarget(db), CODEX_QUERIES[i](since, starred)],
       { timeout: 4000, maxBuffer: 4 * 1024 * 1024 }, (err, out) => {
         if (err) { if (i === CODEX_QUERIES.length - 1) logOnce('codex database', err); return attempt(i + 1); }
         try { finish(out.trim() ? JSON.parse(out) : []); } catch (e) { logOnce('codex database', e); attempt(i + 1); }
@@ -674,6 +687,7 @@ function scanCodex() {
 // files changed lately, named rollout-<date>-<thread id>.jsonl.
 function scanCodexFiles(now) {
   const out = new Map();
+  const starred = new Set(starredCodexIds());
   const walk = (dir, depth) => {
     let names = [];
     try { names = fs.readdirSync(dir); } catch { return; }
@@ -683,7 +697,7 @@ function scanCodexFiles(now) {
       const m = n.match(/^rollout-.*-([0-9a-f]{8}-[0-9a-f-]{27})\.jsonl$/i);
       if (!m || !CODEX_ID.test(m[1])) continue;
       const st = safeStat(fp);
-      if (!st || !st.isFile() || now - st.mtimeMs > KEEP_MS) continue;
+      if (!st || !st.isFile() || (now - st.mtimeMs > KEEP_MS && !starred.has(m[1]))) continue;
       const meta = codexMeta(fp, st.mtimeMs);
       // Subagents (source is an object) belong to the thread that started them.
       if (!meta || (meta.source && typeof meta.source === 'object') || /^\s*\{/.test(meta.source || '')) continue;
@@ -991,6 +1005,51 @@ function saveMarks() {
   const tmp = `${MARKS_FILE}.${process.pid}.tmp`;
   fs.writeFileSync(tmp, JSON.stringify(Object.fromEntries(marks)) + '\n', { mode: 0o600 });
   fs.renameSync(tmp, MARKS_FILE);
+}
+
+// Starred from the dashboard: such a session stays in it whatever the period,
+// also after the day everything else is kept, until you take the star off.
+// Keyed by the Claude app's session id where there is one (the Claude Code id
+// under it changes when the app resumes it), else by the session's own id.
+// { key: starred at (ms) }, in an owner-only file.
+const STARS_FILE = path.join(EVENTS_DIR, 'stars.json');
+const STAR_KEY = /^[A-Za-z0-9_-]{1,100}$/;
+const STARS_MAX = 500;
+let stars = new Map();
+try {
+  const raw = JSON.parse(fs.readFileSync(STARS_FILE, 'utf8'));
+  if (raw && typeof raw === 'object') {
+    stars = new Map(Object.entries(raw).filter(([k, v]) => STAR_KEY.test(k) && Number.isFinite(v)).slice(0, STARS_MAX));
+  }
+} catch {}
+
+function saveStars() {
+  fs.mkdirSync(EVENTS_DIR, { recursive: true, mode: 0o700 });
+  const tmp = `${STARS_FILE}.${process.pid}.tmp`;
+  fs.writeFileSync(tmp, JSON.stringify(Object.fromEntries(stars)) + '\n', { mode: 0o600 });
+  fs.renameSync(tmp, STARS_FILE);
+}
+
+const starKeyOf = (sid) => {
+  const desk = desktopByCli.get(sid);
+  return desk && STAR_KEY.test(desk.localId || '') ? desk.localId : sid;
+};
+const isStarred = (s) => stars.has(s.id) || (!!s.localId && stars.has(s.localId));
+
+// Where a starred session is still read from once it is older than KEEP_MS:
+// the transcripts of its Claude Code ids, and its Codex thread.
+function starredCliIds() {
+  const out = new Set();
+  for (const key of stars.keys()) {
+    if (key.startsWith('codex-')) continue;
+    const desk = desktopByLocal.get(key);
+    if (desk) for (const id of desk.cliIds) out.add(id);
+    else out.add(key);
+  }
+  return out;
+}
+function starredCodexIds() {
+  return [...stars.keys()].filter((k) => k.startsWith('codex-') && CODEX_ID.test(k.slice(6))).map((k) => k.slice(6));
 }
 
 // ---------------------------------------------------------------- usage limits
@@ -1478,8 +1537,9 @@ function buildSession(sid) {
 
 function computeState(windowMin, watching = false) {
   readHookLog();
-  scanTranscripts();
+  // The app's sessions first: they say which transcripts a star keeps.
   scanDesktop();
+  scanTranscripts();
   scanCodex();
   const now = Date.now();
   const windowMs = Math.max(5, Math.min(windowMin, 24 * 60)) * MINUTE;
@@ -1508,9 +1568,11 @@ function computeState(windowMin, watching = false) {
     try { s = build(); } catch (err) { logOnce(`session ${name}`, err); continue; }
     if (!s) continue;
     const live = s.status === 'working' || s.status === 'permission';
-    if (s.archived && !live) continue;
+    // A starred one stays, whatever its age; hiding it still hides it.
+    s.starred = isStarred(s);
+    if (s.archived && !live && !s.starred) continue;
     if (s.closed) continue;
-    if (now - s.lastTs > (live ? KEEP_MS : windowMs)) continue;
+    if (!s.starred && now - s.lastTs > (live ? KEEP_MS : windowMs)) continue;
     sessions.push(s);
   }
   // Order by when a session entered its status, not by its last event: that
@@ -1840,8 +1902,8 @@ async function handleClaim(req, res) {
 }
 
 // Mark a session from the right-click menu: read, unread, closed, or open
-// again (the undo of closed).
-const MARK_KINDS = ['read', 'unread', 'closed', 'open'];
+// again (the undo of closed); star or unstar it.
+const MARK_KINDS = ['read', 'unread', 'closed', 'open', 'star', 'unstar'];
 const MARK_MAX = 200; // sessions in one go
 async function handleMark(req, res) {
   if (!isAction(req)) { res.writeHead(403); return res.end(); }
@@ -1854,6 +1916,17 @@ async function handleMark(req, res) {
   const valid = (x) => typeof x === 'string' && /^[A-Za-z0-9_-]{1,100}$/.test(x);
   if (!ids.length || ids.length > MARK_MAX || !ids.every(valid) || !MARK_KINDS.includes(kind)) return sendJson(res, { error: 'Invalid' }, 400);
   const now = Date.now();
+  if (kind === 'star' || kind === 'unstar') {
+    scanDesktop();
+    for (const sid of new Set(ids)) {
+      const key = starKeyOf(sid);
+      if (kind === 'unstar') { stars.delete(key); stars.delete(sid); }
+      else if (stars.has(key) || stars.size < STARS_MAX) stars.set(key, now);
+    }
+    saveStars();
+    pushStreams();
+    return sendJson(res, { ok: true, mark: kind });
+  }
   for (const sid of new Set(ids)) {
     const m = { ...(marks.get(sid) || {}) };
     if (kind === 'unread') m.unread = now;

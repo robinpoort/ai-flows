@@ -137,7 +137,7 @@ path.
 | `~/.codex/state_*.sqlite`, `~/.codex/sessions/` | Reads (read-only): Codex's thread list and the tail of recent rollout files (also for its limits) |
 | macOS keychain, item `Claude Code-credentials` | Reads, while **Limits → Claude** is on (the default): Claude Code's login, to fetch your 5-hour and weekly limits (see [Limits](#limits)) |
 | `claude` (Claude Code's command) | Runs, while **Limits → Claude** is on and that login has expired: `claude -p /usage`, at most every 15 minutes, so Claude Code renews it (see Security) |
-| `~/.claude/ai-flows/` | Writes: `app/` (server, page, helper), `hook.sh`, daily event logs (7 days kept), `settings.json`, `token`, `marks.json`, `limits.json` (the last Claude limits), one-time `claim` codes, `notify/` payloads, `clip/` (an image you dropped, only while it is put on the clipboard) |
+| `~/.claude/ai-flows/` | Writes: `app/` (server, page, helper), `hook.sh`, daily event logs (7 days kept), `settings.json`, `token`, `marks.json`, `stars.json`, `limits.json` (the last Claude limits), one-time `claim` codes, `notify/` payloads, `clip/` (an image you dropped, only while it is put on the clipboard) |
 | `~/.claude/projects/*/*.jsonl` | Reads: the tail of recent transcripts |
 | `~/Library/Application Support/Claude/claude-code-sessions/` | Reads: the desktop app's session titles and ids |
 | `~/Library/LaunchAgents/local.ai-flows.plist` | Writes: the LaunchAgent |
@@ -334,6 +334,17 @@ also offers to hide that one **with its subtasks** (wherever they are listed,
 except one that waits for you), and on their folded line just the subtasks;
 **Undo** brings the whole group back. Hiding only happens
 here; the sessions themselves are untouched.
+
+**Stars.** Right-click a session and choose **Star**, or press **Star** under
+the open session, and it stays in the list whatever the period, also days
+later, until you choose **Remove star**. It keeps its place by status and
+folder and shows a small star after its title, in every view. Hiding a whole
+folder or group leaves starred sessions where they are; **Hide session** on a
+starred one still hides it. Stars are kept in `~/.claude/ai-flows/stars.json`
+(the Claude app's session id where there is one, so a star survives the app
+resuming the session under a new Claude Code id). A starred session older than
+a day is read from its own transcript or Codex thread only; one whose files are
+gone no longer shows.
 
 **Full view.** The list on the left keeps the session you picked (per tab,
 across reloads); when that one leaves the period, the one now in its place is
