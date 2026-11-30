@@ -1739,9 +1739,12 @@
   });
 
   // Auto-grow (the mini view's button): the window keeps the height of its
-  // list, growing and shrinking with it as far as the screen allows, its top
-  // edge where it is. You can still drag it wider, higher or lower; once you
-  // let go it fits again. Made low enough for the micro view, or wide enough
+  // list, growing and shrinking with it, up to the height of the screen; the
+  // window itself keeps to the screen (Chrome moves it up when needed, an app
+  // may stop at the bottom). Its place is not compared with the screen's here:
+  // with a second screen, browsers and apps count screenY and screen.availTop
+  // from different tops. You can still drag it wider, higher or lower; once you
+  // let go it fits again, also after moving it. Made low enough for the micro view, or wide enough
   // for the full view, the window is left alone. A page may only resize a
   // window it opened (the Mini window pop-up) or an installed app's, Chrome's
   // window that stays on top only right after a click in it, and a tab not at
@@ -1753,9 +1756,10 @@
   const miniBody = $('.mini-body');
   let grow = false;
   try { grow = localStorage.getItem(GROW_KEY) === '1'; } catch {}
-  let growMine = null;       // the size asked for last: { h, w, at, got }
+  let growMine = null;       // the size asked for last: { h, w, y, at, got }
   let growUserAt = 0;
   let growTimer = null;
+  let growAsked = false;     // pressed before the sessions were in
 
   function setGrow(on) {
     grow = on;
@@ -1766,34 +1770,45 @@
 
   function growOn() {
     const c = document.body.classList;
-    return grow && !PICK && c.contains('is-mini') && !c.contains('is-micro') && !c.contains('settings-open') && !c.contains('locked');
+    // Not before the sessions are in: the empty page would shrink it first.
+    return grow && !!state && !PICK && c.contains('is-mini') && !c.contains('is-micro') && !c.contains('settings-open') && !c.contains('locked');
   }
 
   // In Chrome's window that stays on top, this page is a frame in it.
   function growWindow() { try { return window.top.document ? window.top : window; } catch { return window; } }
 
   function growFit(asked) {
+    if (asked) growAsked = true;
     if (!growOn()) return;
+    asked = growAsked;
+    growAsked = false;
     const lim = $('#limits');
     const want = Math.ceil(miniBody.getBoundingClientRect().bottom + scrollY + (lim.hidden ? 0 : lim.offsetHeight));
     const win = growWindow();
-    const room = (screen.availTop || 0) + screen.availHeight - win.screenY - Math.max(0, win.outerHeight - win.innerHeight) - 8;
-    const h = Math.max(GROW_MIN, Math.min(want, room));
+    const most = screen.availHeight - Math.max(0, win.outerHeight - win.innerHeight) - 8;
+    const h = Math.max(GROW_MIN, Math.min(want, most));
     const dh = h - innerHeight;
     // A few pixels to spare is fine; short by one would show a scrollbar.
     if (dh <= 0 && dh > -3) return;
-    // Asked for already, and the window stopped short (the screen, a least
-    // size): no asking again until something changes.
+    // Asked for already, and the window stopped short (the bottom of the
+    // screen, a least size): no asking again until something changes.
     const m = growMine;
-    if (m && m.h === h && m.w === innerWidth && m.got === innerHeight) return;
+    if (m && m.h === h && m.w === innerWidth && m.y === win.screenY && m.got === innerHeight) return;
     const h0 = innerHeight;
-    growMine = { h, w: innerWidth, at: Date.now(), got: null };
+    growMine = { h, w: innerWidth, y: win.screenY, at: Date.now(), got: null };
     try { win.resizeBy(0, dh); } catch {}
     if (asked) {
       setTimeout(() => {
         if (innerHeight !== h0 || !grow) return;
-        setGrow(false);
-        toast('This window does not let AI Flows change its height.');
+        // It stayed: the bottom of the screen, or a window that does not let
+        // its page resize it. One pixel less tells which.
+        try { win.resizeBy(0, -1); } catch {}
+        setTimeout(() => {
+          if (innerHeight !== h0) { try { win.resizeBy(0, 1); } catch {} return; }
+          if (!grow) return;
+          setGrow(false);
+          toast('This window does not let AI Flows change its height.');
+        }, 400);
       }, 600);
     }
   }
@@ -1826,6 +1841,12 @@
   new MutationObserver(growSoon).observe(document.body, { attributes: true, attributeFilter: ['class'] });
   // Chrome's window on top only resizes right after a click.
   document.addEventListener('pointerup', growSoon);
+  // Stopped short at the bottom of the screen, and moved since (which a page
+  // hears nothing of): there may be room now.
+  setInterval(() => {
+    const m = growMine;
+    if (m && innerHeight < m.h - 2 && growWindow().screenY !== m.y) growSoon();
+  }, 1500);
 
   // ---------------------------------------------------------------- data
 

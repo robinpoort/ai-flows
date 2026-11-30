@@ -391,9 +391,12 @@ settings open over the window under that bar, and the settings button, now
 an X, closes them from the same spot. **Auto-grow** (the button with arrows up
 and down; remembered per browser) keeps the window as tall as its list: it
 grows when sessions come in or a folder opens and shrinks again when they go,
-as far as the bottom of the screen and no lower than 200 px; its top edge stays
-put. You can still drag the window wider, higher or lower; once you let go it
-fits again. Made low enough for the counters, or wide enough for the full
+up to the height of the screen and no lower than 200 px. The window itself keeps
+to the screen: Chrome moves it up when the list needs the room, an app may stop
+it at the bottom (move it up and it grows on). The page does not work out where
+the window is on the screen: with a second screen, browsers and apps count
+that from different tops. You can still drag the window wider, higher or lower;
+once you let go it fits again. Made low enough for the counters, or wide enough for the full
 view, the window keeps the size you gave it. A page may only resize some
 windows: the Mini window pop-up and an installed app's window always; the
 Mini window that stays on top only right after a click in it (Chrome's rule);
