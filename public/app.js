@@ -1738,6 +1738,95 @@
     if (!w) toast('Window blocked. Allow pop-ups for 127.0.0.1:4777.');
   });
 
+  // Auto-grow (the mini view's button): the window keeps the height of its
+  // list, growing and shrinking with it as far as the screen allows, its top
+  // edge where it is. You can still drag it wider, higher or lower; once you
+  // let go it fits again. Made low enough for the micro view, or wide enough
+  // for the full view, the window is left alone. A page may only resize a
+  // window it opened (the Mini window pop-up) or an installed app's, Chrome's
+  // window that stays on top only right after a click in it, and a tab not at
+  // all: when the window does not follow, the button says so and goes off.
+  const GROW_KEY = 'ai-flows:grow';
+  const GROW_MIN = 200;      // lower than 160 px is the micro view
+  const GROW_SETTLE = 700;   // after you resized the window yourself
+  const growButton = $('#grow');
+  const miniBody = $('.mini-body');
+  let grow = false;
+  try { grow = localStorage.getItem(GROW_KEY) === '1'; } catch {}
+  let growMine = null;       // the size asked for last: { h, w, at, got }
+  let growUserAt = 0;
+  let growTimer = null;
+
+  function setGrow(on) {
+    grow = on;
+    try { if (on) localStorage.setItem(GROW_KEY, '1'); else localStorage.removeItem(GROW_KEY); } catch {}
+    growButton.setAttribute('aria-pressed', String(on));
+    setTitle(growButton, on ? 'Auto-grow is on: the window keeps the height of its list' : 'Auto-grow: keep the window as tall as its list');
+  }
+
+  function growOn() {
+    const c = document.body.classList;
+    return grow && !PICK && c.contains('is-mini') && !c.contains('is-micro') && !c.contains('settings-open') && !c.contains('locked');
+  }
+
+  // In Chrome's window that stays on top, this page is a frame in it.
+  function growWindow() { try { return window.top.document ? window.top : window; } catch { return window; } }
+
+  function growFit(asked) {
+    if (!growOn()) return;
+    const lim = $('#limits');
+    const want = Math.ceil(miniBody.getBoundingClientRect().bottom + scrollY + (lim.hidden ? 0 : lim.offsetHeight));
+    const win = growWindow();
+    const room = (screen.availTop || 0) + screen.availHeight - win.screenY - Math.max(0, win.outerHeight - win.innerHeight) - 8;
+    const h = Math.max(GROW_MIN, Math.min(want, room));
+    const dh = h - innerHeight;
+    // A few pixels to spare is fine; short by one would show a scrollbar.
+    if (dh <= 0 && dh > -3) return;
+    // Asked for already, and the window stopped short (the screen, a least
+    // size): no asking again until something changes.
+    const m = growMine;
+    if (m && m.h === h && m.w === innerWidth && m.got === innerHeight) return;
+    const h0 = innerHeight;
+    growMine = { h, w: innerWidth, at: Date.now(), got: null };
+    try { win.resizeBy(0, dh); } catch {}
+    if (asked) {
+      setTimeout(() => {
+        if (innerHeight !== h0 || !grow) return;
+        setGrow(false);
+        toast('This window does not let AI Flows change its height.');
+      }, 600);
+    }
+  }
+
+  function growSoon() {
+    clearTimeout(growTimer);
+    if (!growOn()) return;
+    growTimer = setTimeout(() => requestAnimationFrame(() => growFit(false)), Math.max(0, growUserAt + GROW_SETTLE - Date.now()));
+  }
+
+  window.addEventListener('resize', () => {
+    const m = growMine;
+    if (m && m.got === null && Date.now() - m.at < 500 && innerWidth === m.w) m.got = innerHeight;
+    else growUserAt = Date.now();
+    growSoon();
+  });
+  growButton.addEventListener('click', () => {
+    setGrow(!grow);
+    if (!grow) return;
+    growUserAt = 0;
+    growMine = null;
+    growFit(true);
+  });
+  setGrow(grow);
+  if (window.ResizeObserver) {
+    const ro = new ResizeObserver(growSoon);
+    for (const el of [miniBody, $('.mini-head'), $('#limits')]) ro.observe(el);
+  }
+  // Into the mini view, or the settings closed.
+  new MutationObserver(growSoon).observe(document.body, { attributes: true, attributeFilter: ['class'] });
+  // Chrome's window on top only resizes right after a click.
+  document.addEventListener('pointerup', growSoon);
+
   // ---------------------------------------------------------------- data
 
   function connect() {

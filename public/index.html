@@ -38,6 +38,11 @@
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 16V11a6 6 0 1 1 12 0v5l1.5 2h-15L6 16Z M10 20a2 2 0 0 0 4 0" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg>
         <span id="bell-text">Notifications off</span>
       </button>
+      <!-- Mini view only: the window keeps the height of its list (app.js). -->
+      <button type="button" class="bell" id="grow" aria-pressed="false" title="Auto-grow: keep the window as tall as its list">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3.5h14M5 20.5h14M12 7.5v9M8.75 10.5 12 7.25l3.25 3.25M8.75 13.5 12 16.75l3.25-3.25" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        <span>Auto-grow</span>
+      </button>
       <button type="button" class="bell" id="settings-button" aria-haspopup="dialog" aria-expanded="false" aria-controls="settings-panel" title="Settings">
         <svg class="icon-open" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h4M12 17h8" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><circle cx="16" cy="7" r="2.2" fill="none" stroke="currentColor" stroke-width="1.8"/><circle cx="10" cy="17" r="2.2" fill="none" stroke="currentColor" stroke-width="1.8"/></svg>
         <!-- In the mini view the open settings are closed with this same button. -->

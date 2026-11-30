@@ -12,7 +12,8 @@ done. For Claude Code and OpenAI Codex, on macOS.
 **Let it float.** Press **Mini window**: in Chrome and Edge it stays on top of
 every other window, other apps too, so you see at a glance when a session
 needs you. Sessions are grouped by folder, like the Claude app's sidebar, and a
-click on one opens it in its app. Any narrow window works the same way, and you
+click on one opens it in its app. Turn on **Auto-grow** and the window keeps
+the height of its list. Any narrow window works the same way, and you
 can [install AI Flows as an app](#as-an-app) for a window without an address bar.
 
 **Get notified.** A macOS notification tells you when a session asks you
@@ -384,9 +385,21 @@ the dashboard, which is the full view again once you widen it, with
 window widening it is the way to the full view (no button for it). `?full` shows the full view for one
 load, until the window crosses 760 px or you press the mini button in the
 header. (`?mini` is gone; old links drop it.) Without a scrollbar the mini view keeps no room free for one. Its mini bar holds the same controls as the header,
-compact: the period (30m, 2h, 8h, 24h), notifications and settings. The
+compact: the period (30m, 2h, 8h, 24h), notifications, **Auto-grow** and
+settings. The
 settings open over the window under that bar, and the settings button, now
-an X, closes them from the same spot. In another app, open http://127.0.0.1:4777 in a
+an X, closes them from the same spot. **Auto-grow** (the button with arrows up
+and down; remembered per browser) keeps the window as tall as its list: it
+grows when sessions come in or a folder opens and shrinks again when they go,
+as far as the bottom of the screen and no lower than 200 px; its top edge stays
+put. You can still drag the window wider, higher or lower; once you let go it
+fits again. Made low enough for the counters, or wide enough for the full
+view, the window keeps the size you gave it. A page may only resize some
+windows: the Mini window pop-up and an installed app's window always; the
+Mini window that stays on top only right after a click in it (Chrome's rule);
+an ordinary browser tab never; an app that shows web pages in its own window
+decides for itself. When the window does not follow, the button says so and
+switches off again. In another app, open http://127.0.0.1:4777 in a
 small window. In a window lower than 160 px, or narrower than 190 px (too narrow for the list), only three counters remain: **questions**, **working** and **done** (finished
 and not looked at yet). A counter with exactly one session opens it with a click
 (or copies its resume command), shown by a small arrow. One with more opens a

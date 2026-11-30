@@ -831,6 +831,9 @@ body.is-mini .mini-bar .bell span { display: none; }
 body.auto-mini .mini-expand { display: none; }
 /* Already the mini view: no button to open another one. */
 .mini-bar #open-mini { display: none; }
+/* Auto-grow fits the mini view's window to its list: only there. */
+#grow { display: none; }
+body.is-mini .mini-bar #grow { display: inline-flex; }
 
 /* In the mini view the settings fill the window under the mini head (app.js
    sets the top), instead of a pop-over squeezed under their button. That
@@ -1094,19 +1097,29 @@ body.is-mini .micro-lim .lim-meter { min-width: 24px; }
 @media (max-width: 159px) and (min-height: 100px) {
   body.is-mini .mini-micro { grid-template-columns: minmax(0, 1fr); grid-template-rows: repeat(3, minmax(0, 1fr)); }
 }
+/* The list in a narrow window: the period buttons, the three buttons beside
+   them and the limits closer, so "30m" to "24h" keep fitting down to the
+   micro view's 190 px. */
+@media (max-width: 249px) {
+  body.is-mini .mini-head { padding-left: 8px; padding-right: 6px; }
+  body.is-mini .mini-bar .controls { gap: 3px; }
+  body.is-mini .mini-bar .bell { width: 23px; height: 24px; min-height: 24px; }
+  /* Sized by their labels here, so "30m" gets more than "2h". */
+  body.is-mini .mini-bar .segmented button { flex: 1 1 auto; padding: 1px 2px; font-size: 11px; }
+}
 @media (max-width: 219px) {
   .micro-lim .lim-name { display: none; }
-  /* The list in a narrow window: the period buttons and the limits closer. */
-  body.is-mini .mini-bar .segmented button { padding: 1px 2px; font-size: 11px; }
+  body.is-mini .mini-bar .controls { gap: 2px; }
+  body.is-mini .mini-bar .bell { width: 22px; }
+  body.is-mini .mini-bar .segmented { padding: 2px 1px; }
+  body.is-mini .mini-bar .segmented button { padding: 1px; font-size: 10.5px; }
   body.is-mini .lim-tool { gap: 6px; }
   body.is-mini .lim-name { width: auto; }
   body.is-mini .lim-meter { min-width: 24px; }
   body.is-mini .lim-nums { min-width: 0; }
 }
 @media (max-width: 199px) {
-  body.is-mini .mini-bar .controls { gap: 3px; }
-  body.is-mini .mini-bar .bell { width: 24px; height: 24px; min-height: 24px; }
-  body.is-mini .mini-bar .segmented { padding: 2px 1px; }
+  body.is-mini .mini-bar .segmented button { font-size: 10px; letter-spacing: -.1px; }
 }
 @media (max-width: 119px) {
   .micro-lim .lim-meter { display: none; }
