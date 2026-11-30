@@ -1889,6 +1889,55 @@ function openSession(req, res, sid) {
   execFile('/usr/bin/open', [link], (err) => sendJson(res, { ok: !err }));
 }
 
+// An image dropped on a session in the dashboard goes onto the clipboard, to
+// paste in the chat that just opened: a page cannot hand a file to another
+// app itself. PNG and JPEG only (by their first bytes), at most 25 MB, and on
+// disk only for as long as osascript reads it.
+const CLIP_MAX = 25 * 1024 * 1024;
+function readBody(req, max) {
+  return new Promise((resolve) => {
+    const parts = [];
+    let size = 0;
+    let done = false;
+    const end = (v) => { if (!done) { done = true; resolve(v); } };
+    req.on('data', (c) => {
+      size += c.length;
+      // Too large: answer at once and let the rest run off unread, so the
+      // page gets that answer rather than a broken connection.
+      if (size > max) { parts.length = 0; end(null); return; }
+      if (!done) parts.push(c);
+    });
+    req.on('end', () => end(Buffer.concat(parts)));
+    req.on('close', () => end(null));
+    req.on('error', () => end(null));
+  });
+}
+
+async function clipImage(req, res) {
+  if (!isAction(req)) { res.writeHead(403); return res.end(); }
+  const buf = await readBody(req, CLIP_MAX);
+  if (!buf) { res.setHeader('Connection', 'close'); return sendJson(res, { ok: false, error: 'Too large' }, 413); }
+  const kind = buf.length > 8 && buf[0] === 0x89 && buf.toString('latin1', 1, 4) === 'PNG' ? 'png'
+    : buf.length > 3 && buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff ? 'jpeg' : null;
+  if (!kind) return sendJson(res, { ok: false, error: 'Not an image' }, 415);
+  if (process.env.AI_FLOWS_DRY_OPEN) {
+    console.log('clipboard (dry run):', kind, buf.length, 'bytes');
+    return sendJson(res, { ok: true, dryRun: true });
+  }
+  const dir = path.join(EVENTS_DIR, 'clip');
+  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const file = path.join(dir, `drop-${crypto.randomBytes(8).toString('hex')}.${kind}`);
+  fs.writeFileSync(file, buf, { mode: 0o600 });
+  // The path goes in as an argument, not inside the script text.
+  const cls = kind === 'png' ? '\u00abclass PNGf\u00bb' : '\u00abclass JPEG\u00bb';
+  execFile('/usr/bin/osascript', ['-e', 'on run argv', '-e', `set the clipboard to (read (POSIX file (item 1 of argv)) as ${cls})`, '-e', 'end run', file],
+    { timeout: 10000 }, (err) => {
+      fs.unlink(file, () => {});
+      if (err) logOnce('clipboard', err);
+      sendJson(res, { ok: !err });
+    });
+}
+
 // Every response: only our own files may load, the page may not be framed by
 // another site (clickjacking), and other origins may not embed our responses.
 // Only the dashboard itself may frame it: its Mini-venster that stays on top
@@ -1915,7 +1964,7 @@ function handle(req, res) {
   if (url.pathname === '/api/claim') {
     return handleClaim(req, res).catch((err) => {
       logOnce('claim', err);
-      if (!res.headersSent) sendJson(res, { error: 'Fout' }, 500);
+      if (!res.headersSent) sendJson(res, { error: 'Error' }, 500);
     });
   }
   if (url.pathname.startsWith('/api/')) {
@@ -1923,16 +1972,22 @@ function handle(req, res) {
     const windowMin = windowOf(Number(url.searchParams.get('window')) || 120);
     if (url.pathname === '/api/state') return sendJson(res, computeState(windowMin, true));
     if (url.pathname === '/api/open') return openSession(req, res, url.searchParams.get('id'));
+    if (url.pathname === '/api/clip') {
+      return clipImage(req, res).catch((err) => {
+        logOnce('clip', err);
+        if (!res.headersSent) sendJson(res, { ok: false }, 500);
+      });
+    }
     if (url.pathname === '/api/mark') {
       return handleMark(req, res).catch((err) => {
         logOnce('mark', err);
-        if (!res.headersSent) sendJson(res, { error: 'Fout' }, 500);
+        if (!res.headersSent) sendJson(res, { error: 'Error' }, 500);
       });
     }
     if (url.pathname === '/api/settings') {
       return handleSettings(req, res).catch((err) => {
         logOnce('settings', err);
-        if (!res.headersSent) sendJson(res, { error: 'Fout' }, 500);
+        if (!res.headersSent) sendJson(res, { error: 'Error' }, 500);
       });
     }
     if (url.pathname === '/api/stream') {

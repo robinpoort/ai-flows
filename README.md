@@ -19,6 +19,11 @@ can [install AI Flows as an app](#as-an-app) for a window without an address bar
 something or needs your permission, and it goes away again once you answer.
 Click it and you are in that session.
 
+**Drag a screenshot into a chat.** Dragging a screenshot? Hold it over a
+session for a moment and that session opens, so you can drag on into the chat.
+Or drop it on the session: it opens with the image on your clipboard, to paste
+with ⌘V.
+
 **Need focus? Go micro.** Make the window low and only three counters remain,
 questions, working and done, with your limits. A counter with one session opens
 it; one with more opens a small window with just those, to pick one.
@@ -131,7 +136,7 @@ path.
 | `~/.codex/state_*.sqlite`, `~/.codex/sessions/` | Reads (read-only): Codex's thread list and the tail of recent rollout files (also for its limits) |
 | macOS keychain, item `Claude Code-credentials` | Reads, while **Limits → Claude** is on (the default): Claude Code's login, to fetch your 5-hour and weekly limits (see [Limits](#limits)) |
 | `claude` (Claude Code's command) | Runs, while **Limits → Claude** is on and that login has expired: `claude -p /usage`, at most every 15 minutes, so Claude Code renews it (see Security) |
-| `~/.claude/ai-flows/` | Writes: `app/` (server, page, helper), `hook.sh`, daily event logs (7 days kept), `settings.json`, `token`, `marks.json`, `limits.json` (the last Claude limits), one-time `claim` codes, `notify/` payloads |
+| `~/.claude/ai-flows/` | Writes: `app/` (server, page, helper), `hook.sh`, daily event logs (7 days kept), `settings.json`, `token`, `marks.json`, `limits.json` (the last Claude limits), one-time `claim` codes, `notify/` payloads, `clip/` (an image you dropped, only while it is put on the clipboard) |
 | `~/.claude/projects/*/*.jsonl` | Reads: the tail of recent transcripts |
 | `~/Library/Application Support/Claude/claude-code-sessions/` | Reads: the desktop app's session titles and ids |
 | `~/Library/LaunchAgents/local.ai-flows.plist` | Writes: the LaunchAgent |
@@ -171,7 +176,7 @@ checkout.
 - The server listens on 127.0.0.1 only and answers only requests whose Host is
   `localhost`, `127.0.0.1` or `[::1]` (no DNS rebinding). It sends no CORS
   headers, so other sites cannot read its responses.
-- Actions (`/api/open`, `/api/settings`, `/api/mark`, `/api/claim`) also need a POST with an `X-AI-Flows`
+- Actions (`/api/open`, `/api/settings`, `/api/mark`, `/api/claim`, `/api/clip`) also need a POST with an `X-AI-Flows`
   header, which a cross-site page can only send after a preflight that this
   server refuses.
 - No other site may frame the dashboard; only the dashboard itself may, for
@@ -198,6 +203,10 @@ is treated as hostile:
   server from the desktop app's session files, or `codex://threads/<uuid>` for a
   thread Codex's own list holds (`/api/open` runs it through `execFile`, no
   shell).
+- An image dropped on a session reaches the server as bytes only, not as a
+  path. It must start like a PNG or JPEG and be 25 MB at most; it is written
+  owner-only to `clip/`, handed to `osascript` as an argument (not inside the
+  script) to go onto the clipboard, and deleted right after.
 - Transcripts are only read from `~/.claude/projects`, rollouts only from
   `~/.codex/sessions` and `~/.codex/archived_sessions`, and only regular files.
   Codex's database is opened read-only with `/usr/bin/sqlite3`.
@@ -332,6 +341,15 @@ of a row opens that session straight away (or copies its resume command).
 Answer buttons copy the answer and open the session, so you paste it with ⌘V.
 What a session says can be selected and copied. Narrower than 760 px it is the
 mini view.
+
+**Dragging files in.** Drag a file from another app (a screenshot, say) over a
+session, in any view: the row gets a ring and a bar that fills in 0.7 seconds;
+full, the session opens, once per drag, and you can carry on dragging into the
+chat. Passing over rows on the way opens nothing. Drop it on a session instead
+and that session opens too; a PNG or JPEG also goes onto the clipboard, so you
+paste it with ⌘V (other files only open the session). Dropped anywhere else in
+AI Flows, nothing happens. Whether the app comes to the front while you are
+still dragging is up to macOS; dropping and pasting always works.
 
 **Notifications.** The server checks every 2 seconds. A question must stay open
 for 4 seconds before it is announced (no pop-up while you are already
@@ -489,7 +507,8 @@ the micro view has them on a line of their own, or at the end of its strip. Each
 stop the LaunchAgent first or pick another port; the installer reads
 `AI_FLOWS_PORT`). `AI_FLOWS_DIR=…` points it at another folder (event log,
 settings and its own key), and `AI_FLOWS_DRY_OPEN=1` logs sessions it would
-open and notifications it would send instead of doing it.
+open, notifications it would send and images it would put on the clipboard
+instead of doing it.
 `AI_FLOWS_CODEX_HOME=…` reads Codex threads from another folder than `~/.codex`, and
 `AI_FLOWS_CLAUDE_USAGE=<file>` reads a usage response from a file instead of the
 keychain and the network (`{"error": "expired"}` stands for an expired login,

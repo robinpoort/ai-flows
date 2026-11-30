@@ -911,6 +911,26 @@ body.is-mini #settings-button[aria-expanded="true"] .icon-close { display: block
   font: inherit;
 }
 .mrow:hover { background: var(--surface-2); }
+
+/* Something dragged over a session (app.js): a ring, and a bar along the
+   bottom that fills while you hold it there; full, the session has opened. */
+.mrow.drop-target,
+.srow.drop-target,
+.micro.drop-target {
+  box-shadow: inset 0 0 0 2px var(--accent);
+  background-image: linear-gradient(var(--accent), var(--accent));
+  background-repeat: no-repeat;
+  background-position: left bottom;
+  background-size: 0% 3px;
+  animation: drophold .7s linear forwards;
+}
+.mrow.drop-open,
+.srow.drop-open,
+.micro.drop-open { animation: none; background-size: 100% 3px; }
+@keyframes drophold { to { background-size: 100% 3px; } }
+@media (prefers-reduced-motion: reduce) {
+  .mrow.drop-target, .srow.drop-target, .micro.drop-target { animation: none; }
+}
 .mrow.has-sub { position: relative; }
 .mrow.has-sub::after {
   content: '';

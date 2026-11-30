@@ -1050,6 +1050,89 @@
     openUrl(s.openUrl);
   }
 
+  // Something dragged in from another app (a screenshot, say) over a session:
+  // held there for a moment, that session opens in its app, so you can drag
+  // on into the chat; dropped on it, it opens too and an image goes onto the
+  // clipboard, to paste there with ⌘V. Dropped anywhere else here, nothing
+  // happens (a browser would open the file in place of the dashboard).
+  const DRAG_HOLD = 700;
+  let dragAt = null;      // { el, s } under the pointer
+  let dragHold = null;    // its timer
+  let dragOpened = null;  // the session this drag opened already
+  let dragWatch = null;   // no dragover for a moment: the drag left
+
+  const dragsFiles = (e) => !!e.dataTransfer && [...(e.dataTransfer.types || [])].includes('Files');
+
+  function dropTarget(node) {
+    const el = node && node.closest ? node.closest('.mrow[data-sid], .srow, .micro.one') : null;
+    if (!el) return null;
+    const sid = el.classList.contains('srow') ? (el.querySelector('[data-sid]') || {}).dataset?.sid : el.dataset.sid;
+    const s = el.classList.contains('micro') ? microPick[el.dataset.micro] : find(sid);
+    return s && s.openUrl ? { el, s } : null;
+  }
+
+  // Straight to the server: the browser way would need a click.
+  function openFromDrag(s) {
+    if (dragOpened === s.id) return;
+    dragOpened = s.id;
+    seenHere(s);
+    fetch('/api/open?id=' + encodeURIComponent(s.id), { method: 'POST', headers: apiHeaders({ 'X-AI-Flows': '1' }) }).catch(() => {});
+  }
+
+  function dragOver(t) {
+    if ((t && t.el) === (dragAt && dragAt.el)) return;
+    if (dragAt) dragAt.el.classList.remove('drop-target', 'drop-open');
+    clearTimeout(dragHold);
+    dragAt = t;
+    if (!t) return;
+    t.el.classList.add('drop-target');
+    if (dragOpened === t.s.id) { t.el.classList.add('drop-open'); return; }
+    dragHold = setTimeout(() => { t.el.classList.add('drop-open'); openFromDrag(t.s); }, DRAG_HOLD);
+  }
+
+  function dragDone() {
+    dragOver(null);
+    dragOpened = null;
+    clearTimeout(dragWatch);
+  }
+
+  document.addEventListener('dragover', (e) => {
+    if (!dragsFiles(e)) return;
+    e.preventDefault();
+    const t = dropTarget(e.target);
+    e.dataTransfer.dropEffect = t ? 'copy' : 'none';
+    dragOver(t);
+    clearTimeout(dragWatch);
+    dragWatch = setTimeout(dragDone, 250);
+  });
+  document.addEventListener('dragenter', (e) => { if (dragsFiles(e)) e.preventDefault(); });
+  document.addEventListener('dragend', dragDone);
+
+  document.addEventListener('drop', async (e) => {
+    if (!dragsFiles(e)) return;
+    e.preventDefault();
+    const t = dropTarget(e.target);
+    const opened = t && dragOpened === t.s.id;
+    dragDone();
+    if (!t) return;
+    if (!opened) openFromDrag(t.s);
+    dragOpened = null;
+    const image = [...(e.dataTransfer.files || [])].find((f) => /^image\/(png|jpeg)$/.test(f.type));
+    if (!image) { toast(`Opened “${t.s.title}”.`); return; }
+    try {
+      const r = await fetch('/api/clip', {
+        method: 'POST',
+        headers: apiHeaders({ 'X-AI-Flows': '1', 'Content-Type': image.type }),
+        body: image,
+      });
+      if (r.status === 401) { showLocked(); return; }
+      if (!r.ok || !(await r.json()).ok) throw new Error(String(r.status));
+      toast(`Image copied. Paste it in “${t.s.title}” with ⌘V.`);
+    } catch {
+      toast(`Opened “${t.s.title}”. The image could not be copied.`);
+    }
+  });
+
   // ---------------------------------------------------------------- settings panel
 
   const settingsButton = $('#settings-button');
