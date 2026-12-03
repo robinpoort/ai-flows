@@ -8,7 +8,7 @@
 
 const http = require('http');
 const crypto = require('crypto');
-const { execFile } = require('child_process');
+const { execFile, spawn } = require('child_process');
 const fs = require('fs');
 const path = require('path');
 const os = require('os');
@@ -1079,6 +1079,12 @@ const CODEX_LIMITS_EVERY = 10 * 1000;
 const CLAUDE_USAGE_FILE = process.env.AI_FLOWS_CLAUDE_USAGE || null;
 // Renewing an expired login: at most this often.
 const CLAUDE_RENEW_EVERY = 15 * MINUTE;
+// The usage request gives up after this long, and a whole round (keychain,
+// request, a renewal) after CLAUDE_ROUND_MAX: a round that has not finished
+// by then is let go, so one request that never ends cannot stop the bar for
+// good. What it brings in after that is dropped.
+const CLAUDE_FETCH_MAX = 15 * 1000;
+const CLAUDE_ROUND_MAX = 3 * MINUTE;
 // Where Claude Code's own command can be (the first one there is used). The
 // environment variable is for tests.
 const CLAUDE_BINS = [
@@ -1094,7 +1100,8 @@ const limitsCache = {
   // is still expired after that (the sign-in itself has ended), 'nocli' when
   // Claude Code is not found.
   // backoff: how long to wait after the next "asked too often" (429).
-  claude: { windows: null, at: 0, error: null, next: 0, busy: false, renew: null, renewAt: 0, backoff: 0 },
+  // round: which round is the current one; busyAt: when it started.
+  claude: { windows: null, at: 0, error: null, next: 0, busy: false, busyAt: 0, round: 0, renew: null, renewAt: 0, backoff: 0 },
   codex: { windows: null, at: 0, next: 0, file: null, size: -1 },
 };
 
@@ -1179,22 +1186,47 @@ function renewClaudeLogin(done) {
   if (!bin) { c.renew = 'nocli'; return done(); }
   c.renew = 'busy';
   setImmediate(pushStreams);
-  const child = execFile(bin, ['-p', '/usage', '--no-session-persistence', '--settings', JSON.stringify({ disableAllHooks: true, autoMemoryEnabled: false })], {
-    cwd: EVENTS_DIR,
-    timeout: 60000,
-    maxBuffer: 1024 * 1024,
-    env: { HOME, USER: process.env.USER || '', PATH: '/usr/bin:/bin:/usr/sbin:/sbin', TERM: 'dumb', CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1' },
-  }, () => { c.renew = null; done(); });
-  // Nothing comes in on stdin; without this it waits for it a few seconds.
-  if (child.stdin) child.stdin.end();
+  let timer = null;
+  let over = false;
+  const end = () => {
+    if (over) return;
+    over = true;
+    clearTimeout(timer);
+    c.renew = null;
+    done();
+  };
+  // Done when it exits. Its output is not read, so it goes nowhere: a helper
+  // it leaves running then cannot keep this waiting either. Nothing comes in
+  // on stdin.
+  let child;
+  try {
+    child = spawn(bin, ['-p', '/usage', '--no-session-persistence', '--settings', JSON.stringify({ disableAllHooks: true, autoMemoryEnabled: false })], {
+      cwd: EVENTS_DIR,
+      stdio: 'ignore',
+      env: { HOME, USER: process.env.USER || '', PATH: '/usr/bin:/bin:/usr/sbin:/sbin', TERM: 'dumb', CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1' },
+    });
+  } catch {
+    return end();
+  }
+  child.on('error', end);
+  child.on('exit', end);
+  timer = setTimeout(() => { try { child.kill(); } catch {} end(); }, 60000);
 }
 
 function refreshClaudeLimits() {
   const c = limitsCache.claude;
   const now = Date.now();
+  if (c.busy && now - c.busyAt > CLAUDE_ROUND_MAX) {
+    c.busy = false;
+    if (c.renew === 'busy' || c.renew === 'checking') c.renew = null;
+  }
   if (c.busy || now < c.next) return;
   c.busy = true;
+  c.busyAt = now;
+  const round = ++c.round;
+  const gone = () => c.round !== round;
   const finish = (windows, error, wait) => {
+    if (gone()) return;
     c.busy = false;
     c.next = Date.now() + wait;
     if (windows) { c.windows = windows; c.at = Date.now(); c.renew = null; c.backoff = 0; saveLimits(); }
@@ -1205,9 +1237,11 @@ function refreshClaudeLimits() {
   // minutes. Still expired right after that means the sign-in itself has
   // ended, which only "claude auth login" fixes.
   const expired = () => {
+    if (gone()) return;
     c.error = 'expired';
     if (c.renew !== 'busy' && Date.now() - c.renewAt >= CLAUDE_RENEW_EVERY) {
       return renewClaudeLogin(() => {
+        if (gone()) return;
         c.busy = false;
         c.next = 0;
         if (c.renew !== 'nocli') c.renew = 'checking';
@@ -1221,6 +1255,7 @@ function refreshClaudeLimits() {
   // time, 6 minutes, then 12, up to an hour (or as long as it says). Without
   // numbers yet the bar says so instead of leaving out the tool.
   const tooOften = (afterSeconds) => {
+    if (gone()) return;
     c.backoff = Math.min(HOUR, c.backoff ? c.backoff * 2 : 2 * CLAUDE_USAGE_EVERY);
     const after = Number.isFinite(afterSeconds) ? Math.min(afterSeconds * 1000, HOUR) : 0;
     finish(null, c.windows ? null : 'busy', Math.max(c.backoff, after));
@@ -1237,18 +1272,27 @@ function refreshClaudeLimits() {
     if (problem === 'expired') return expired();
     // A missing login is cheap to check again: no network.
     if (!token) return finish(null, problem, MINUTE);
+    // Our own clock: whatever happens to the request, the answer is in
+    // within CLAUDE_FETCH_MAX, or the request is given up.
+    const ac = new AbortController();
+    let timer = null;
+    const late = new Promise((_, reject) => {
+      timer = setTimeout(() => { ac.abort(); reject(new Error('timeout')); }, CLAUDE_FETCH_MAX);
+    });
     try {
-      const r = await fetch(CLAUDE_USAGE_URL, {
+      const r = await Promise.race([fetch(CLAUDE_USAGE_URL, {
         headers: { Authorization: `Bearer ${token}`, 'anthropic-beta': 'oauth-2025-04-20', Accept: 'application/json', 'User-Agent': 'ai-flows' },
-        signal: AbortSignal.timeout(15000),
-      });
+        signal: ac.signal,
+      }), late]);
       if (r.status === 401 || r.status === 403) return expired();
       if (r.status === 429) return tooOften(Number(r.headers.get('retry-after')));
       if (!r.ok) return finish(null, 'offline', CLAUDE_USAGE_EVERY);
-      const windows = claudeWindows(await r.json());
+      const windows = claudeWindows(await Promise.race([r.json(), late]));
       finish(windows, windows ? null : 'unknown', CLAUDE_USAGE_EVERY);
     } catch {
       finish(null, 'offline', MINUTE);
+    } finally {
+      clearTimeout(timer);
     }
   });
 }
