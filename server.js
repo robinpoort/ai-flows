@@ -515,9 +515,9 @@ let desktopByCli = new Map();
 let desktopByLocal = new Map();
 let desktopScanAt = 0;
 
-function scanDesktop() {
+function scanDesktop(fresh = false) {
   const now = Date.now();
-  if (now - desktopScanAt < 5000) return;
+  if (!fresh && now - desktopScanAt < 5000) return;
   desktopScanAt = now;
   const seen = new Set();
   let accounts = [];
@@ -984,11 +984,13 @@ const seenAt = new Map(); // sid -> ms
 const viewStart = new Map(); // sid -> ms since it is open in the app in front
 const SEEN_DWELL = 8 * 1000;
 
-// Your own marks from the dashboard's right-click menu: { sid: { unread, read,
-// closed } } (times in ms). "Unread" lasts until you open the session in
-// Claude or mark it read; "read" hides an unseen answer that finished before
-// it; "closed" hides the session until you send it a new message or it asks
-// something new. Kept in an owner-only file so they survive a restart.
+// Your own marks from the dashboard's right-click menu: { sid: { unread, open,
+// read, closed } } (times in ms). "Unread" lasts until you open the session
+// again in Claude, send it something or mark it read ("open": it was open in
+// the app when you marked it, see openedSince); "read" hides an unseen answer
+// that finished before it; "closed" hides the session until you send it a new
+// message or it asks something new. Kept in an owner-only file so they survive
+// a restart.
 const MARKS_FILE = path.join(EVENTS_DIR, 'marks.json');
 let marks = new Map();
 try {
@@ -1005,6 +1007,29 @@ function saveMarks() {
   const tmp = `${MARKS_FILE}.${process.pid}.tmp`;
   fs.writeFileSync(tmp, JSON.stringify(Object.fromEntries(marks)) + '\n', { mode: 0o600 });
   fs.renameSync(tmp, MARKS_FILE);
+}
+
+// The app notes a focus moment for a session when you click it, but also each
+// time you come back to the app with that session still on screen, and for all
+// of a split view at once. Moments this close together are one and the same.
+const FOCUS_SAME = 1000;
+
+// Open in the app right now: focused last, or along with the one that was.
+function openInApp(desk) {
+  const last = desktopByLocal.get(focusedLocalId);
+  return !!desk && !!last && desk.lastFocusedAt > 0 && last.lastFocusedAt - desk.lastFocusedAt < FOCUS_SAME;
+}
+
+// Whether you opened a session again in the app after you marked it unread. If
+// it was open when you marked it, coming back to the app does not count: only
+// opening it again after another session does.
+function openedSince(desk, mark) {
+  if (!desk || desk.lastFocusedAt <= mark.unread) return false;
+  if (!mark.open) return true;
+  for (const other of desktopByLocal.values()) {
+    if (other !== desk && other.lastFocusedAt > mark.unread && desk.lastFocusedAt - other.lastFocusedAt >= FOCUS_SAME) return true;
+  }
+  return false;
 }
 
 // Starred from the dashboard: such a session stays in it whatever the period,
@@ -1487,7 +1512,18 @@ function buildSession(sid) {
   }
   const opened = Math.max((desk && desk.lastFocusedAt) || 0, seenAt.get(sid) || 0, mark.read || 0, (st.prompt && st.prompt.ts) || 0);
   let unread = !!finishedAt && finishedAt > opened;
-  if (mark.unread && mark.unread > opened) unread = true;
+  // Marked unread by you: having it in view does not undo that. (Which app is
+  // in front is known only every few seconds, so right after you leave Claude
+  // the session still seems to be in view.)
+  if (mark.unread && mark.unread > Math.max(mark.read || 0, (st.prompt && st.prompt.ts) || 0)) {
+    if (!openedSince(desk, mark)) unread = true;
+    else {
+      // Remember it: the next focus moments overwrite the ones this rests on.
+      const { unread: _, open: __, ...rest } = mark;
+      if (Object.keys(rest).length) marks.set(sid, rest); else marks.delete(sid);
+      try { saveMarks(); } catch (err) { logOnce('marks', err); }
+    }
+  }
 
   if (busySubs.length && ['done', 'idle', 'interrupted', 'stale'].includes(status)) {
     status = 'working';
@@ -1949,6 +1985,10 @@ async function handleClaim(req, res) {
 // again (the undo of closed); star or unstar it.
 const MARK_KINDS = ['read', 'unread', 'closed', 'open', 'star', 'unstar'];
 const MARK_MAX = 200; // sessions in one go
+// Opened from the dashboard a moment ago: the app may still be on its way to
+// that session, so it counts as open there.
+const openedHere = new Map(); // sid -> ms
+const OPENING = 10 * 1000;
 async function handleMark(req, res) {
   if (!isAction(req)) { res.writeHead(403); return res.end(); }
   const body = await readJson(req);
@@ -1971,10 +2011,15 @@ async function handleMark(req, res) {
     pushStreams();
     return sendJson(res, { ok: true, mark: kind });
   }
+  // Which session is open in the app right now, not up to 5 seconds ago.
+  if (kind === 'unread') scanDesktop(true);
   for (const sid of new Set(ids)) {
     const m = { ...(marks.get(sid) || {}) };
-    if (kind === 'unread') m.unread = now;
-    else if (kind === 'read') { m.read = now; delete m.unread; }
+    if (kind === 'unread') {
+      m.unread = now;
+      if (openInApp(desktopByCli.get(sid)) || now - (openedHere.get(sid) || 0) < OPENING) m.open = true;
+      else delete m.open;
+    } else if (kind === 'read') { m.read = now; delete m.unread; delete m.open; }
     else if (kind === 'closed') m.closed = now;
     else delete m.closed;
     if (Object.keys(m).length) marks.set(sid, m); else marks.delete(sid);
@@ -1998,6 +2043,7 @@ function openSession(req, res, sid) {
     const desk = desktopByCli.get(sid);
     if (!desk || !/^local_[A-Za-z0-9-]{1,64}$/.test(desk.localId || '')) return sendJson(res, { ok: false }, 404);
     link = `claude://code/continue?session=${desk.localId}&source=ai-flows`;
+    openedHere.set(sid, Date.now());
   }
   if (process.env.AI_FLOWS_DRY_OPEN) {
     console.log('open (dry run):', link);

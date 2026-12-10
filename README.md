@@ -311,6 +311,10 @@ on the way to another session does not count. Terminal and Codex sessions have
 no app that tells AI Flows you looked, so for them the click here, the mark or
 a new message is what counts. Right-click a session (in the list or a mini
 row), or use the button under the open session, to mark it unread or read.
+A session you marked unread yourself stays that way until you open it again,
+send it something or mark it read. If it is still open in the Claude app,
+having it in view or coming back to the app does not count: only opening it
+again after another session does.
 Marks are kept in `~/.claude/ai-flows/marks.json`.
 
 **Folders and hiding.** Every session names the folder it was started in
