@@ -942,6 +942,8 @@ function buildCodexSession(t) {
   const named = (typeof t.name === 'string' && t.name.trim()) || codexPrompt(t.title || '').split('\n')[0];
   const title = named || (promptText ? clip(promptText.split('\n')[0], 70) : null) || project.name;
   const cli = t.source === 'cli' || t.source === 'exec' || /tui|cli|exec/i.test(t.originator || '');
+  // `codex exec` or the Codex SDK: started by another app or a script.
+  const scripted = t.source === 'exec' || /^codex_(exec|sdk)/i.test(t.originator || '');
 
   return {
     id: sid,
@@ -956,7 +958,8 @@ function buildCodexSession(t) {
     folder: folderOf(null, cwd),
     cwd,
     closed,
-    app: cli ? 'Codex CLI' : 'Codex app',
+    app: scripted ? 'Script' : cli ? 'Codex CLI' : 'Codex app',
+    scripted,
     archived: !!Number(t.archived),
     unread,
     status,
@@ -1543,6 +1546,12 @@ function buildSession(sid) {
     (fromTr && fromTr.lastPrompt ? clip(fromTr.lastPrompt, 70) : null) || project.name;
   const entry = (ev && ev.ep) || (fromTr && fromTr.entry) || (desk ? 'claude-desktop' : null);
   const isDesktop = !!desk || /desktop/.test(entry || '');
+  // A script run: `claude -p` or the Agent SDK, started by another app or a
+  // script. The transcript says it best, also once you go on with such a run
+  // in a terminal yourself: then it is yours, and no longer one.
+  const trTail = !isDesktop && !fromTr && tpFile ? readTail(tpFile) : null;
+  const trEntry = fromTr ? fromTr.entry : trTail ? deriveFromTranscript(trTail).entry : null;
+  const scripted = !isDesktop && /^sdk-/.test(trEntry || entry || '');
 
   let question = null;
   if (status === 'question' && st.ask) {
@@ -1595,7 +1604,8 @@ function buildSession(sid) {
     folder: folderOf(desk, cwd),
     cwd,
     closed,
-    app: isDesktop ? 'Claude app' : 'Terminal',
+    app: isDesktop ? 'Claude app' : scripted ? 'Script' : 'Terminal',
+    scripted,
     archived: desk ? desk.archived : false,
     unread,
     status,
@@ -1652,6 +1662,7 @@ function computeState(windowMin, watching = false) {
     s.starred = isStarred(s);
     if (s.archived && !live && !s.starred) continue;
     if (s.closed) continue;
+    if (s.scripted && !settings.scripted && !s.starred) continue;
     if (!s.starred && now - s.lastTs > (live ? KEEP_MS : windowMs)) continue;
     sessions.push(s);
   }
@@ -1670,6 +1681,7 @@ function computeState(windowMin, watching = false) {
     openVia: settings.openVia,
     toolLabels: settings.toolLabels,
     miniOnTop: settings.miniOnTop,
+    scripted: settings.scripted,
     limits: limitsState(watching),
     limitsOn: settings.limits,
     notifier: notifierAvailable(),
@@ -1780,8 +1792,11 @@ const OPEN_VIA = ['server', 'browser'];
 // toolLabels stays off by default.
 // miniOnTop: Mini-venster opens a window that stays above all others where
 // the browser can (Chrome, Edge); off, an ordinary pop-up. On by default.
+// scripted: also show script runs (`claude -p`, `codex exec` and their SDKs):
+// another app or a script started them, nobody waits for them here, and they
+// do not open in the Claude app. Off by default.
 const LIMIT_TOOLS = ['claude', 'codex'];
-const DEFAULT_SETTINGS = { notify: true, openVia: 'server', toolLabels: false, miniOnTop: true, limits: { claude: true, codex: true } };
+const DEFAULT_SETTINGS = { notify: true, openVia: 'server', toolLabels: false, miniOnTop: true, scripted: false, limits: { claude: true, codex: true } };
 
 // Also takes the single on/off of earlier versions.
 function limitsSetting(v) {
@@ -1799,6 +1814,7 @@ function loadSettings() {
     if (!OPEN_VIA.includes(s.openVia)) s.openVia = DEFAULT_SETTINGS.openVia;
     if (typeof s.toolLabels !== 'boolean') s.toolLabels = DEFAULT_SETTINGS.toolLabels;
     if (typeof s.miniOnTop !== 'boolean') s.miniOnTop = DEFAULT_SETTINGS.miniOnTop;
+    if (typeof s.scripted !== 'boolean') s.scripted = DEFAULT_SETTINGS.scripted;
     s.limits = limitsSetting(s.limits);
     return s;
   } catch {
@@ -1933,6 +1949,11 @@ async function handleSettings(req, res) {
       saveSettings();
       pushStreams();
     }
+    if (body && typeof body.scripted === 'boolean') {
+      settings.scripted = body.scripted;
+      saveSettings();
+      pushStreams();
+    }
     if (body && body.limits && typeof body.limits === 'object') {
       const next = { ...settings.limits };
       for (const t of LIMIT_TOOLS) if (typeof body.limits[t] === 'boolean') next[t] = body.limits[t];
@@ -1952,7 +1973,7 @@ async function handleSettings(req, res) {
       }
     }
   }
-  sendJson(res, { notify: settings.notify, openVia: settings.openVia, toolLabels: settings.toolLabels, miniOnTop: settings.miniOnTop, limits: settings.limits, notifier: notifierAvailable() });
+  sendJson(res, { notify: settings.notify, openVia: settings.openVia, toolLabels: settings.toolLabels, miniOnTop: settings.miniOnTop, scripted: settings.scripted, limits: settings.limits, notifier: notifierAvailable() });
 }
 
 // One-time code: open.sh writes "<code> <unix time>" to an owner-only file and

@@ -1148,6 +1148,7 @@
     for (const r of settingsPanel.querySelectorAll('input[name="open-via"]')) r.checked = r.value === via;
     settingsPanel.querySelector('input[name="tool-labels"]').checked = !!(state && state.toolLabels);
     settingsPanel.querySelector('input[name="mini-on-top"]').checked = !state || state.miniOnTop !== false;
+    settingsPanel.querySelector('input[name="scripted"]').checked = !!(state && state.scripted);
     const limitsOn = (state && state.limitsOn) || {};
     settingsPanel.querySelector('input[name="limit-claude"]').checked = !!limitsOn.claude;
     settingsPanel.querySelector('input[name="limit-codex"]').checked = !!limitsOn.codex;
@@ -1206,6 +1207,7 @@
     const change = e.target.name === 'open-via' ? { openVia: e.target.value }
       : e.target.name === 'tool-labels' ? { toolLabels: e.target.checked }
       : e.target.name === 'mini-on-top' ? { miniOnTop: e.target.checked }
+      : e.target.name === 'scripted' ? { scripted: e.target.checked }
       : e.target.name === 'limit-claude' ? { limits: { claude: e.target.checked } }
       : e.target.name === 'limit-codex' ? { limits: { codex: e.target.checked } } : null;
     if (!change) return;
@@ -1221,6 +1223,7 @@
         state.openVia = d.openVia;
         state.toolLabels = d.toolLabels;
         state.miniOnTop = d.miniOnTop;
+        state.scripted = d.scripted;
         state.limitsOn = d.limits;
         // A tool turned off leaves at once; one turned on follows with the
         // next update from the server.
@@ -1234,6 +1237,10 @@
       }
       if ('miniOnTop' in change) {
         toast(d.miniOnTop ? 'Mini window stays on top.' : 'Mini window becomes an ordinary window.');
+        return;
+      }
+      if ('scripted' in change) {
+        toast(d.scripted ? 'Script runs shown.' : 'Script runs hidden.');
         return;
       }
       if ('limits' in change) {

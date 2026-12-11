@@ -270,6 +270,12 @@ left out.
 - Answering happens in Claude itself: an answer button copies the answer and
   opens the session, where you paste it with ⌘V. Terminal sessions get a
   `claude --resume` command to copy instead.
+- **Script runs** are left out: what another app or a script starts with
+  `claude -p`, `codex exec` or their SDKs. The Claude app does not know those
+  sessions, so there is nothing to open, and no notification comes from them
+  either. **Settings → Display → Show script runs** lists them after all, as
+  "Script". Go on with a Claude one in a terminal yourself and it shows up by
+  itself.
 
 ## How it works
 
