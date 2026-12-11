@@ -1134,15 +1134,38 @@
   // 'browser' lets your browser or app open the link, which brings the app
   // forward with the focus (since macOS 14 only the app you click in may do
   // that) but may ask for permission. If the server cannot, the link is used.
+  //
+  // A browser or app may also drop such a link without a word, say when you
+  // open a few sessions in a row (they count links to other apps). When the
+  // app comes forward, or a question about it, this window loses the focus
+  // within moments; when it does not, the server opens the session after all.
+  // Opened twice does no harm: the app is on that session already.
+  const LINK_WAIT = 600;
+  let openTurn = 0; // only the session you picked last
+
+  function lostFocus(ms) {
+    return new Promise((resolve) => {
+      const done = (left) => { clearTimeout(timer); window.removeEventListener('blur', gone); resolve(left); };
+      const gone = () => done(true);
+      const timer = setTimeout(() => done(false), ms);
+      window.addEventListener('blur', gone);
+    });
+  }
+
   async function openSession(s) {
     if (!s || !s.openUrl) return;
-    if (state && state.openVia === 'browser') { openUrl(s.openUrl); return; }
+    const turn = ++openTurn;
+    const byLink = !!state && state.openVia === 'browser';
+    if (byLink) {
+      openUrl(s.openUrl);
+      if (await lostFocus(LINK_WAIT) || turn !== openTurn) return;
+    }
     try {
       const r = await fetch('/api/open?id=' + encodeURIComponent(s.id), { method: 'POST', headers: apiHeaders({ 'X-AI-Flows': '1' }) });
       if (r.status === 401) { showLocked(); return; }
       if (r.ok && (await r.json()).ok) return;
     } catch {}
-    openUrl(s.openUrl);
+    if (!byLink) openUrl(s.openUrl);
   }
 
   // Something dragged in from another app (a screenshot, say) over a session:

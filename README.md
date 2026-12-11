@@ -301,7 +301,9 @@ How is a setting (**Settings** in the header):
   macOS 14 a background program may not bring another app forward.
 - **Through your browser**: your browser or app opens the link, which brings Claude
   forward with the keyboard focus. Chrome asks once (tick "Always allow");
-  apps that cannot remember the choice ask every time.
+  apps that cannot remember the choice ask every time. Some drop the link when
+  you open a few sessions in a row: when nothing comes forward within 0.6
+  seconds, the server opens the session after all.
 
 A click on a notification always brings Claude forward without asking: the
 helper hands over the focus (`yieldActivation`).
