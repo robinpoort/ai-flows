@@ -512,14 +512,15 @@
     for (const s of sessions) {
       const f = s.folder || { key: '', name: 'No folder', detail: '' };
       let g = groups.get(f.key);
-      if (!g) groups.set(f.key, (g = { key: f.key, name: f.name, detail: f.detail, items: [] }));
+      if (!g) groups.set(f.key, (g = { key: f.key, name: f.name, own: f.own, detail: f.detail, items: [] }));
       g.items.push(s);
     }
     const list = [...groups.values()];
     // Two folders with the same name: add the folder above to tell them apart.
     const seen = new Map();
     for (const g of list) seen.set(g.name, (seen.get(g.name) || 0) + 1);
-    for (const g of list) if (seen.get(g.name) > 1 && g.detail) g.name = g.detail.split('/').slice(-2).join('/');
+    // Not for a name you chose yourself.
+    for (const g of list) if (seen.get(g.name) > 1 && g.detail && !g.own) g.name = g.detail.split('/').slice(-2).join('/');
     return list.sort((a, b) => a.name.localeCompare(b.name, 'nl', { sensitivity: 'base', numeric: true }) || a.key.localeCompare(b.key));
   }
 
@@ -601,6 +602,85 @@
     render();
   }
 
+  // ---- naming a group
+
+  // The group being renamed: { row: its header's data-key, folder, name, own,
+  // byKey: asked for from the keyboard }.
+  let naming = null;
+  // The pick window also fills the (hidden) mini lists: take the one you see.
+  const shown = (sel) => $$(sel).find((el) => el.offsetParent);
+
+  function startNaming(row, f, byKey) {
+    naming = { row, folder: f.key, name: f.name, own: f.own || f.name, byKey };
+    render();
+    const input = shown('.fedit');
+    if (!input) { naming = null; render(); return; }
+    input.focus();
+    input.select();
+  }
+
+  // Enter or a click elsewhere keeps the name, Escape does not. An empty field
+  // gives the group its folder's name back.
+  function endNaming(keep, byKey) {
+    if (!naming) return;
+    const was = naming;
+    const input = shown('.fedit');
+    const name = input ? input.value.replace(/\s+/g, ' ').trim() : was.name;
+    naming = null;
+    if (keep && (name || was.own) !== was.name) nameFolder(was.folder, name, was.name);
+    else render();
+    // From the keyboard: back to the group, also where its new name put it.
+    if (byKey && was.byKey) {
+      const el = shown(`[data-key="${CSS.escape(was.row)}"]`);
+      if (el) el.focus();
+    }
+  }
+
+  function showFolderName(folder, name, own) {
+    for (const s of (state && state.sessions) || []) {
+      if (!s.folder || s.folder.key !== folder) continue;
+      s.folder = { key: folder, name, detail: s.folder.detail, ...(name === own ? {} : { own }) };
+    }
+    render();
+  }
+
+  // before: what Undo puts back; without it there is no Undo.
+  async function nameFolder(folder, name, before) {
+    const f = ((state && state.sessions) || []).map((s) => s.folder).find((x) => x && x.key === folder);
+    const old = f ? { name: f.name, own: f.own || f.name } : null;
+    // Straight away; the server confirms it, or it goes back.
+    if (old) showFolderName(folder, name || old.own, old.own);
+    try {
+      const r = await fetch('/api/folder', {
+        method: 'POST',
+        headers: apiHeaders({ 'X-AI-Flows': '1', 'Content-Type': 'application/json' }),
+        body: JSON.stringify({ folder, name }),
+      });
+      if (r.status === 401) { showLocked(); return; }
+      if (!r.ok) throw new Error(String(r.status));
+      const d = await r.json();
+      showFolderName(folder, d.name, d.own);
+      toast(d.name === d.own ? `Back to the folder’s name: “${d.name}”.` : `Group renamed to “${d.name}”.`,
+        before ? { label: 'Undo', run: () => nameFolder(folder, before) } : undefined);
+    } catch {
+      if (old) showFolderName(folder, old.name, old.own);
+      toast('Could not save the name.');
+    }
+  }
+
+  document.addEventListener('keydown', (e) => {
+    if (!naming || !e.target.closest('.fedit') || e.isComposing) return;
+    if (e.key === 'Enter') { e.preventDefault(); endNaming(true, true); }
+    // Only the field: Escape also closes the pick window.
+    else if (e.key === 'Escape') { e.preventDefault(); e.stopImmediatePropagation(); endNaming(false, true); }
+  }, true);
+  // A row that moves loses its focus and gets it back at once (renderList):
+  // only when the field stays without it are you done.
+  document.addEventListener('focusout', (e) => {
+    if (!naming || !e.target.closest('.fedit')) return;
+    setTimeout(() => { if (!document.activeElement || !document.activeElement.closest('.fedit')) endNaming(true, false); }, 0);
+  });
+
   function folderSummary(items) {
     const waiting = items.filter((s) => s.status === 'question' || s.status === 'permission').length;
     const working = items.filter((s) => s.status === 'working').length;
@@ -619,6 +699,16 @@
       const hot = !open && g.items.some(needsReading);
       const sum = open ? '' : folderSummary(g.items);
       const key = `g:${list}:${g.key}`;
+      // Being renamed: a field in place of the name. What it shows stays the
+      // same while you type, so an update from the server leaves it alone.
+      if (naming && naming.row === key) {
+        out.push({
+          key,
+          html: `<div class="${cls} naming${open ? '' : ' shut'}" data-key="${esc(key)}">${ICON_CHEVRON}<input type="text" class="fedit" value="${esc(naming.name)}" placeholder="${esc(naming.own)}" aria-label="Name of this group" maxlength="60" autocomplete="off" spellcheck="false"></div>`,
+        });
+        if (open) for (const r of nest(g.items)) out.push(r.sum ? subSummary(r, 'mrow') : card(r.s, r));
+        continue;
+      }
       out.push({
         key,
         html: `<button type="button" class="${cls}${hot ? ' hot' : ''}" data-key="${esc(key)}" data-act="fold" data-fold="${esc(fold)}" aria-expanded="${open}"${idsAttr(g.items)} title="${esc(g.detail || g.name)}">${ICON_CHEVRON}<span class="fname">${esc(g.name)}</span><span class="count">${g.items.length}</span>${sum ? `<span class="fsum">${esc(sum)}</span>` : ''}</button>`,
@@ -1267,23 +1357,29 @@
   // The group the menu is about (folder, sub-tasks, or a session with them):
   // its sessions as they were when it opened, and what to call it.
   let ctxGroup = null;
+  // A folder header: { row: its data-key, folder, byKey }, to rename it.
+  let ctxFolder = null;
 
   function closeCtx() {
     if (ctx.hidden) return;
     ctx.hidden = true;
     ctxSid = null;
     ctxGroup = null;
+    ctxFolder = null;
   }
 
   // s: the session of the row, if it is one. group: { ids, label, what } for
   // a row that stands for more: hiding them all is one item of its own.
-  function openCtx(x, y, s, group, byKey) {
+  function openCtx(x, y, s, group, folder, byKey) {
     ctxSid = s ? s.id : null;
     ctxGroup = group;
+    ctxFolder = folder && { ...folder, byKey };
     const item = (name) => ctx.querySelector(`[data-ctx="${name}"]`);
     item('open').hidden = !s || !s.openUrl;
     item('mark').hidden = item('star').hidden = item('close').hidden = !s;
-    ctx.querySelector('.ctx-sep').hidden = !s;
+    item('rename').hidden = !folder;
+    item('unname').hidden = !folder || !folder.folder.own;
+    ctx.querySelector('.ctx-sep').hidden = !s && !(folder && group);
     item('closeall').hidden = !group;
     if (s) {
       setText(item('open'), `Open in ${appOf(s)}`);
@@ -1364,13 +1460,23 @@
   }
 
   document.addEventListener('contextmenu', (e) => {
+    // A text field keeps the browser's own menu.
+    if (e.target.closest('input, textarea')) { closeCtx(); return; }
     const el = e.target.closest('[data-key]');
     const s = el && /^[ms]:/.test(el.dataset.key) ? find(el.dataset.key.slice(2)) : null;
     const group = el ? ctxGroupOf(el, s) : null;
-    if (!s && !group) { closeCtx(); return; }
+    const folder = el ? ctxFolderOf(el) : null;
+    if (!s && !group && !folder) { closeCtx(); return; }
     e.preventDefault();
-    openCtx(e.clientX, e.clientY, s, group, e.pointerType === '');
+    openCtx(e.clientX, e.clientY, s, group, folder, e.pointerType === '');
   });
+
+  // The folder of a header row; not "No folder", which has none to name.
+  function ctxFolderOf(el) {
+    const m = /^g:[a-z]+:(\/[^]*)$/.exec(el.dataset.key);
+    const s = m && ((state && state.sessions) || []).find((x) => x.folder && x.folder.key === m[1]);
+    return s ? { row: el.dataset.key, folder: s.folder } : null;
+  }
 
   // Every sub-task of a session, however deep and in whichever list, so the
   // menu says the same in every view. Not one that waits for you: that should
@@ -1418,7 +1524,10 @@
     if (!b) return;
     const s = find(ctxSid);
     const group = ctxGroup;
+    const folder = ctxFolder;
     closeCtx();
+    if (b.dataset.ctx === 'rename') { if (folder) startNaming(folder.row, folder.folder, folder.byKey); return; }
+    if (b.dataset.ctx === 'unname') { if (folder) nameFolder(folder.folder.key, '', folder.folder.name); return; }
     if (b.dataset.ctx === 'closeall') { if (group) hideSessions(group.ids, group.what); return; }
     if (!s) return;
     if (b.dataset.ctx === 'open') { seenHere(s); openSession(s); }

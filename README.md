@@ -137,7 +137,7 @@ path.
 | `~/.codex/state_*.sqlite`, `~/.codex/sessions/` | Reads (read-only): Codex's thread list and the tail of recent rollout files (also for its limits) |
 | macOS keychain, item `Claude Code-credentials` | Reads, while **Limits → Claude** is on (the default): Claude Code's login, to fetch your 5-hour and weekly limits (see [Limits](#limits)) |
 | `claude` (Claude Code's command) | Runs, while **Limits → Claude** is on and that login has expired: `claude -p /usage`, at most every 15 minutes, so Claude Code renews it (see Security) |
-| `~/.claude/ai-flows/` | Writes: `app/` (server, page, helper), `hook.sh`, daily event logs (7 days kept), `settings.json`, `token`, `marks.json`, `stars.json`, `limits.json` (the last Claude limits), one-time `claim` codes, `notify/` payloads, `clip/` (an image you dropped, only while it is put on the clipboard) |
+| `~/.claude/ai-flows/` | Writes: `app/` (server, page, helper), `hook.sh`, daily event logs (7 days kept), `settings.json`, `token`, `marks.json`, `stars.json`, `folders.json` (the names you gave to groups), `limits.json` (the last Claude limits), one-time `claim` codes, `notify/` payloads, `clip/` (an image you dropped, only while it is put on the clipboard) |
 | `~/.claude/projects/*/*.jsonl` | Reads: the tail of recent transcripts |
 | `~/Library/Application Support/Claude/claude-code-sessions/` | Reads: the desktop app's session titles and ids |
 | `~/Library/LaunchAgents/local.ai-flows.plist` | Writes: the LaunchAgent |
@@ -335,7 +335,13 @@ remembered per browser. A subtask in another group than its session (still
 busy while that one is done, say) names it on its row.
 The mini view groups by it, A to Z; click a folder to fold it shut. A shut
 folder shows what it holds ("1 waiting · 2 working") and turns its count blue when
-something in it needs you. Folding is remembered per browser. **Hide session**
+something in it needs you. Folding is remembered per browser. Right-click a
+folder and choose **Rename group** to give it a name of your own: type it in
+the row, Enter keeps it and Escape does not. It is a label in AI Flows only,
+used in every view and in notifications; the folder on your disk keeps its
+name (hover the group to see which one it is). An empty name or **Use the
+folder's name** takes it off again. The names are kept in
+`~/.claude/ai-flows/folders.json`. **Hide session**
 (under the open session, or right-click) drops one you are done with, even
 inside the time window: it stays away until you send it a new message or it
 asks you something new, and the toast offers **Undo**. A right-click on a

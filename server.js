@@ -165,7 +165,34 @@ function folderOf(desk, cwd) {
   const wt = dir.match(/^(.*?)\/\.claude\/worktrees\/[^/]+/);
   if (wt) dir = wt[1];
   const rel = dir.startsWith(HOME) ? '~' + dir.slice(HOME.length) : dir;
-  return { key: dir, name: path.basename(dir) || rel, detail: rel };
+  const name = path.basename(dir) || rel;
+  // own: the folder's own name, only there when you gave it another one.
+  const yours = folderNames.get(dir);
+  return yours ? { key: dir, name: yours, own: name, detail: rel } : { key: dir, name, detail: rel };
+}
+
+// The names you gave to groups in the dashboard: { folder: name }, in an
+// owner-only file. Only a label here: the folder itself keeps its name.
+const FOLDERS_FILE = path.join(EVENTS_DIR, 'folders.json');
+const FOLDERS_MAX = 500;
+// On one line, without characters that reorder text, at most 60 long.
+const folderLabel = (v) => Array.from(String(v)
+  .replace(/[\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069]/g, '').replace(/[\p{Cc}\s]+/gu, ' ').trim()).slice(0, 60).join('').trim();
+const isFolder = (v) => typeof v === 'string' && v.startsWith('/') && v.length <= 1024 && !/\p{Cc}/u.test(v);
+let folderNames = new Map();
+try {
+  const raw = JSON.parse(fs.readFileSync(FOLDERS_FILE, 'utf8'));
+  if (raw && typeof raw === 'object') {
+    folderNames = new Map(Object.entries(raw).filter(([k, v]) => isFolder(k) && typeof v === 'string')
+      .map(([k, v]) => [k, folderLabel(v)]).filter(([, v]) => v).slice(0, FOLDERS_MAX));
+  }
+} catch {}
+
+function saveFolderNames() {
+  fs.mkdirSync(EVENTS_DIR, { recursive: true, mode: 0o700 });
+  const tmp = `${FOLDERS_FILE}.${process.pid}.tmp`;
+  fs.writeFileSync(tmp, JSON.stringify(Object.fromEntries(folderNames)) + '\n', { mode: 0o600 });
+  fs.renameSync(tmp, FOLDERS_FILE);
 }
 
 // ---------------------------------------------------------------- hook events
@@ -938,6 +965,7 @@ function buildCodexSession(t) {
 
   const cwd = (typeof t.cwd === 'string' && t.cwd) || (st && st.cwd) || null;
   const project = projectFromCwd(cwd);
+  const folder = folderOf(null, cwd);
   const promptText = st && st.prompt && st.prompt.text;
   const named = (typeof t.name === 'string' && t.name.trim()) || codexPrompt(t.title || '').split('\n')[0];
   const title = named || (promptText ? clip(promptText.split('\n')[0], 70) : null) || project.name;
@@ -953,9 +981,9 @@ function buildCodexSession(t) {
     openUrl: cli ? null : `codex://threads/${t.id}`,
     resumeCmd: cli && !/[\p{Cc}\p{Cf}]/u.test(cwd || '') ? `cd ${shellQuote(cwd || HOME)} && codex resume ${shellQuote(t.id)}` : null,
     title: clip(String(title), 200),
-    project: project.name,
+    project: folder.own ? folder.name : project.name,
     projectDetail: project.detail,
-    folder: folderOf(null, cwd),
+    folder,
     cwd,
     closed,
     app: scripted ? 'Script' : cli ? 'Codex CLI' : 'Codex app',
@@ -1540,6 +1568,7 @@ function buildSession(sid) {
 
   const cwd = (ev && ev.cwd) || (fromTr && fromTr.cwd) || (desk && desk.cwd) || null;
   const project = projectFromCwd(cwd);
+  const folder = folderOf(desk, cwd);
   const promptText = st.prompt && st.prompt.text;
   const title = (desk && desk.title) || (fromTr && fromTr.title) ||
     (promptText ? clip(promptText.split('\n')[0], 70) : null) ||
@@ -1599,9 +1628,10 @@ function buildSession(sid) {
     resumeCmd: !isDesktop && !/[\p{Cc}\p{Cf}]/u.test(`${cwd || ''}${sid}`)
       ? `cd ${shellQuote(cwd || HOME)} && claude --resume ${shellQuote(sid)}` : null,
     title: clip(String(title), 200),
-    project: project.name,
+    // A group you named is called that everywhere, also in notifications.
+    project: folder.own ? folder.name : project.name,
     projectDetail: project.detail,
-    folder: folderOf(desk, cwd),
+    folder,
     cwd,
     closed,
     app: isDesktop ? 'Claude app' : scripted ? 'Script' : 'Terminal',
@@ -2050,6 +2080,25 @@ async function handleMark(req, res) {
   sendJson(res, { ok: true, mark: kind });
 }
 
+// Name a group (its folder) in the dashboard: { folder, name }. Without a name,
+// or with the folder's own, it is called after its folder again.
+async function handleFolder(req, res) {
+  if (!isAction(req)) { res.writeHead(403); return res.end(); }
+  const body = await readJson(req);
+  if (!body || !isFolder(body.folder) || typeof body.name !== 'string') return sendJson(res, { error: 'Invalid' }, 400);
+  const name = folderLabel(body.name);
+  const own = path.basename(body.folder) || body.folder;
+  folderNames.delete(body.folder);
+  if (name && name !== own) {
+    // Full: the one named longest ago makes room.
+    if (folderNames.size >= FOLDERS_MAX) folderNames.delete(folderNames.keys().next().value);
+    folderNames.set(body.folder, name);
+  }
+  saveFolderNames();
+  pushStreams();
+  sendJson(res, { ok: true, name: folderNames.get(body.folder) || own, own });
+}
+
 // "Open in Claude" when openVia is 'server': no browser question, but Claude
 // stays behind your current window (see OPEN_VIA).
 function openSession(req, res, sid) {
@@ -2165,6 +2214,12 @@ function handle(req, res) {
     if (url.pathname === '/api/mark') {
       return handleMark(req, res).catch((err) => {
         logOnce('mark', err);
+        if (!res.headersSent) sendJson(res, { error: 'Error' }, 500);
+      });
+    }
+    if (url.pathname === '/api/folder') {
+      return handleFolder(req, res).catch((err) => {
+        logOnce('folder', err);
         if (!res.headersSent) sendJson(res, { error: 'Error' }, 500);
       });
     }

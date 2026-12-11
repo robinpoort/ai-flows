@@ -902,6 +902,24 @@ body.is-mini #settings-button[aria-expanded="true"] .icon-close { display: block
 .mfolder .fname { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mfolder.hot .count { background: var(--accent); color: var(--on-accent); }
 .mfolder .count { min-width: 18px; height: 18px; padding: 0 5px; font-size: 11px; }
+/* Being renamed: the field takes the name's place, its text right where the
+   name was. */
+.mfolder.naming { min-height: 26px; cursor: default; }
+.mfolder.naming:hover { background: none; }
+.mfolder.naming.shut .chev { transform: rotate(-90deg); }
+.mfolder .fedit {
+  flex: 1 1 auto;
+  min-width: 0;
+  margin: -3px 0 -3px -5px;
+  padding: 2px 5px 2px 4px;
+  border: 1px solid var(--accent);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  outline: 2px solid color-mix(in srgb, var(--accent) 22%, transparent);
+}
+.mfolder .fedit::placeholder { color: var(--faint); font-weight: 500; }
 .mfolder .fsum { margin-left: auto; padding-left: 6px; font-size: 11.5px; font-weight: 500; color: var(--faint); white-space: nowrap; }
 
 .mrow {
