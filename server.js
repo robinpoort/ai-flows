@@ -200,6 +200,18 @@ function saveFolderNames() {
 const logFiles = new Map(); // file -> { offset, rest }
 const eventSessions = new Map(); // sid -> { events: [], tp, cwd, ep }
 
+// The terminal tab a session runs in, from its hooks: the app that started it
+// (bundle id) and the terminal (tty). Kept apart from the events, which are
+// capped: a long turn would push out the prompt that named it.
+const terminals = new Map(); // session id (codex-… for Codex) -> { host, tty, ts }
+const BUNDLE_ID = /^[A-Za-z0-9][A-Za-z0-9.-]{0,127}$/;
+const TTY = /^ttys[0-9]{1,4}$/;
+function noteTerminal(key, e) {
+  if (!TTY.test(e.tty || '') || !BUNDLE_ID.test(e.host || '')) return;
+  const was = terminals.get(key);
+  if (!was || was.ts <= e.ts) terminals.set(key, { host: e.host, tty: e.tty, ts: e.ts });
+}
+
 function ingest(e) {
   if (!e || !e.ts) return;
   if (e.src === 'codex') { ingestCodex(e); return; }
@@ -209,6 +221,7 @@ function ingest(e) {
   if (e.tp) s.tp = e.tp;
   if (e.cwd) s.cwd = e.cwd;
   if (e.ep) s.ep = e.ep;
+  noteTerminal(e.sid, e);
   // Async hooks may land slightly out of order: keep the list sorted.
   let i = s.events.length;
   while (i > 0 && s.events[i - 1].ts > e.ts) i--;
@@ -642,6 +655,7 @@ function ingestCodex(e) {
   const fromFile = typeof e.tp === 'string' && e.tp.match(/([0-9a-f]{8}-[0-9a-f-]{27})\.jsonl$/i);
   const id = CODEX_ID.test(e.sid || '') ? e.sid : fromFile ? fromFile[1] : null;
   if (!id) return;
+  noteTerminal('codex-' + id, e);
   let list = codexEvents.get(id);
   if (!list) codexEvents.set(id, (list = []));
   let i = list.length;
@@ -921,6 +935,76 @@ function codexPermission(id, progressTs) {
   return perm;
 }
 
+// ---------------------------------------------------------------- terminal tabs
+
+// Which terminals still run Claude or Codex, read every few seconds while a
+// terminal session is around. A click on a terminal session brings its tab
+// forward only while it runs there, and only for the last session that tab
+// named (after /clear or a new `claude` the tab is another session's).
+let ttyTools = new Map(); // tty -> Set of 'claude' / 'codex'
+function toolOfProcess(args) {
+  const [a, b = ''] = args.split(/\s+/);
+  const base = (x) => x.split('/').pop();
+  let name = base(a);
+  if (/^(node|bun|deno)$/.test(name)) {
+    if (/@anthropic-ai\/claude-code\//.test(b)) return 'claude';
+    if (/@openai\/codex\//.test(b)) return 'codex';
+    name = base(b);
+  }
+  return name === 'claude' || name === 'codex' ? name : null;
+}
+function readTtys() {
+  if (![...terminals.values()].some((t) => Date.now() - t.ts < KEEP_MS)) { ttyTools = new Map(); return; }
+  execFile('/bin/ps', ['-U', String(process.getuid()), '-o', 'tty=,args='], { maxBuffer: 8 << 20 }, (err, out) => {
+    if (err) return;
+    const map = new Map();
+    for (const line of String(out).split('\n')) {
+      const m = line.match(/^\s*(ttys[0-9]+)\s+(\S.*)$/);
+      const tool = m && toolOfProcess(m[2]);
+      if (!tool) continue;
+      if (!map.has(m[1])) map.set(m[1], new Set());
+      map.get(m[1]).add(tool);
+    }
+    ttyTools = map;
+  });
+}
+setInterval(readTtys, 4000);
+
+// An app's name as Finder shows it ("PhpStorm", "Terminal"), looked up once
+// per bundle id.
+const appNames = new Map(); // bundle id -> name, or null while looking
+function appName(id) {
+  if (appNames.has(id)) return appNames.get(id);
+  appNames.set(id, null);
+  execFile('/usr/bin/mdfind', [`kMDItemCFBundleIdentifier == '${id}'`], { timeout: 5000 }, (err, out) => {
+    const app = String(out || '').split('\n').find((p) => p.endsWith('.app'));
+    appNames.set(id, app ? path.basename(app, '.app') : id === 'com.apple.Terminal' ? 'Terminal' : id.split('.').pop());
+  });
+  return null;
+}
+
+// ai-flows://focus?app=…&tty=…&cwd=… for a session that still runs in its
+// tab: the AI Flows helper brings that Terminal tab or IDE project window
+// forward (notifier/main.swift).
+function terminalOpen(key, tool, cwd) {
+  const t = terminals.get(key);
+  if (!t || !notifierAvailable()) return null;
+  const tools = ttyTools.get(t.tty);
+  if (!tools || !tools.has(tool)) return null;
+  for (const [k, o] of terminals) if (k !== key && o.tty === t.tty && o.ts > t.ts) return null;
+  const cwdPart = typeof cwd === 'string' && cwd.startsWith('/') ? `&cwd=${encodeURIComponent(cwd)}` : '';
+  return { url: `ai-flows://focus?app=${encodeURIComponent(t.host)}&tty=${t.tty}${cwdPart}`, name: appName(t.host) || 'Terminal' };
+}
+
+function terminalOpenFor(sid) {
+  if (sid.startsWith('codex-')) {
+    const t = codexThreads.get(sid.slice(6));
+    return t ? terminalOpen(sid, 'codex', t.cwd) : null;
+  }
+  const s = eventSessions.get(sid);
+  return s ? terminalOpen(sid, 'claude', s.cwd) : null;
+}
+
 function buildCodexSession(t) {
   const sid = 'codex-' + t.id;
   const tail = inCodex(t.rollout) ? readTail(t.rollout) : null;
@@ -972,13 +1056,15 @@ function buildCodexSession(t) {
   const cli = t.source === 'cli' || t.source === 'exec' || /tui|cli|exec/i.test(t.originator || '');
   // `codex exec` or the Codex SDK: started by another app or a script.
   const scripted = t.source === 'exec' || /^codex_(exec|sdk)/i.test(t.originator || '');
+  const term = cli && !scripted ? terminalOpen(sid, 'codex', cwd) : null;
 
   return {
     id: sid,
     tool: 'codex',
     toolName: 'Codex',
     localId: null,
-    openUrl: cli ? null : `codex://threads/${t.id}`,
+    openUrl: term ? term.url : cli ? null : `codex://threads/${t.id}`,
+    openIn: term ? term.name : null,
     resumeCmd: cli && !/[\p{Cc}\p{Cf}]/u.test(cwd || '') ? `cd ${shellQuote(cwd || HOME)} && codex resume ${shellQuote(t.id)}` : null,
     title: clip(String(title), 200),
     project: folder.own ? folder.name : project.name,
@@ -1581,6 +1667,8 @@ function buildSession(sid) {
   const trTail = !isDesktop && !fromTr && tpFile ? readTail(tpFile) : null;
   const trEntry = fromTr ? fromTr.entry : trTail ? deriveFromTranscript(trTail).entry : null;
   const scripted = !isDesktop && /^sdk-/.test(trEntry || entry || '');
+  const term = !isDesktop && !scripted ? terminalOpen(sid, 'claude', cwd) : null;
+  const host = !isDesktop && terminals.has(sid) ? appName(terminals.get(sid).host) : null;
 
   let question = null;
   if (status === 'question' && st.ask) {
@@ -1621,7 +1709,9 @@ function buildSession(sid) {
     // Started from another session (a side task in the Claude app): shown
     // under that one, as in the app's sidebar.
     parentLocalId: (desk && desk.parentLocalId) || null,
-    openUrl: desk ? `claude://code/continue?session=${encodeURIComponent(desk.localId)}&source=ai-flows` : null,
+    openUrl: desk ? `claude://code/continue?session=${encodeURIComponent(desk.localId)}&source=ai-flows` : term ? term.url : null,
+    // The app a click brings forward when it is not the AI tool's own.
+    openIn: term ? term.name : null,
     // Quoting stops the shell, not the terminal: control characters in a folder
     // name (an escape that ends a bracketed paste, say) could still act when
     // pasted. No command to copy for such a path.
@@ -1634,7 +1724,7 @@ function buildSession(sid) {
     folder,
     cwd,
     closed,
-    app: isDesktop ? 'Claude app' : scripted ? 'Script' : 'Terminal',
+    app: isDesktop ? 'Claude app' : scripted ? 'Script' : host || 'Terminal',
     scripted,
     archived: desk ? desk.archived : false,
     unread,
@@ -1671,6 +1761,7 @@ function computeState(windowMin, watching = false) {
   for (const [id, list] of codexEvents) {
     if (!list.length || now - list[list.length - 1].ts > KEEP_MS) codexEvents.delete(id);
   }
+  for (const [key, t] of terminals) if (now - t.ts > KEEP_MS) terminals.delete(key);
   for (const f of tailCache.keys()) {
     if (![...transcriptIndex.values()].some((t) => t.file === f) &&
         ![...eventSessions.values()].some((s) => s.tp === f) &&
@@ -2100,12 +2191,17 @@ async function handleFolder(req, res) {
 }
 
 // "Open in Claude" when openVia is 'server': no browser question, but Claude
-// stays behind your current window (see OPEN_VIA).
+// stays behind your current window (see OPEN_VIA). A terminal session goes
+// to the AI Flows helper, which selects its tab (the app may stay behind too).
 function openSession(req, res, sid) {
   if (!isAction(req)) { res.writeHead(403); return res.end(); }
   let link;
   const codexId = typeof sid === 'string' && sid.startsWith('codex-') ? sid.slice(6) : null;
-  if (codexId) {
+  const term = typeof sid === 'string' ? terminalOpenFor(sid) : null;
+  if (term) {
+    link = term.url;
+    openedHere.set(sid, Date.now());
+  } else if (codexId) {
     if (!CODEX_ID.test(codexId) || !codexThreads.has(codexId)) return sendJson(res, { ok: false }, 404);
     link = `codex://threads/${codexId}`;
   } else {
@@ -2119,7 +2215,7 @@ function openSession(req, res, sid) {
     console.log('open (dry run):', link);
     return sendJson(res, { ok: true, dryRun: true, link });
   }
-  execFile('/usr/bin/open', [link], (err) => sendJson(res, { ok: !err }));
+  execFile('/usr/bin/open', term ? ['-a', NOTIFIER_APP, link] : [link], (err) => sendJson(res, { ok: !err }));
 }
 
 // An image dropped on a session in the dashboard goes onto the clipboard, to

@@ -32,6 +32,14 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
   <key>LSMinimumSystemVersion</key><string>13.0</string>
   <key>LSUIElement</key><true/>
   <key>NSUserNotificationAlertStyle</key><string>banner</string>
+  <key>NSAppleEventsUsageDescription</key><string>AI Flows brings the Terminal tab of the session you click to the front.</string>
+  <key>CFBundleURLTypes</key>
+  <array>
+    <dict>
+      <key>CFBundleURLName</key><string>AI Flows terminal tab</string>
+      <key>CFBundleURLSchemes</key><array><string>ai-flows</string></array>
+    </dict>
+  </array>
 </dict>
 </plist>
 PLIST

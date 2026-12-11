@@ -196,6 +196,11 @@ is treated as hostile:
   points) before the text reaches your clipboard. No resume command is offered
   for a folder name with control characters (they could act on your terminal
   when pasted).
+- Any web page can open an `ai-flows://focus` link (after your browser asks),
+  so the helper only ever brings a window of an app that already runs to the
+  front: a Terminal tab by its terminal (`ttys` and digits only), or a project
+  its JetBrains IDE has open already. It never starts an app or opens anything
+  else.
 - Notification texts lose control characters and reach the helper in an
   owner-only file it deletes after reading, not as arguments (which other
   accounts could read). On a click it opens only `claude://code/…`,
@@ -268,8 +273,9 @@ left out.
 - AI Flows is not made by or affiliated with Anthropic or OpenAI. Claude and
   Codex are their names for their own products.
 - Answering happens in Claude itself: an answer button copies the answer and
-  opens the session, where you paste it with ⌘V. Terminal sessions get a
-  `claude --resume` command to copy instead.
+  opens the session, where you paste it with ⌘V. A terminal session opens in
+  its terminal tab while it runs there (see Opening sessions); otherwise it
+  gets a `claude --resume` command to copy.
 - **Script runs** are left out: what another app or a script starts with
   `claude -p`, `codex exec` or their SDKs. The Claude app does not know those
   sessions, so there is nothing to open, and no notification comes from them
@@ -282,7 +288,8 @@ left out.
 - **Hooks (live).** `hook.sh` is a Claude Code hook for the session, prompt,
   tool, permission, notification, subagent and stop events. It runs async,
   takes a few milliseconds and always exits 0, so it never slows down or
-  blocks a session.
+  blocks a session. When a session starts or you send it something, it also
+  notes the app that started the terminal and the terminal itself (its tty).
 - **Desktop app.** Titles and the link that opens a session come from the
   desktop app's session files.
 - **Transcripts (fallback).** Sessions without hook events yet are read from
@@ -307,6 +314,26 @@ How is a setting (**Settings** in the header):
 
 A click on a notification always brings Claude forward without asking: the
 helper hands over the focus (`yieldActivation`).
+
+**Terminal sessions.** A session that runs in a terminal, or in an IDE's
+terminal, opens there: "Open in Terminal" (or "Open in PhpStorm", and so on)
+brings its tab or window to the front. The hook notes which app started the
+shell and which terminal the session runs on. While the session still runs
+there, and is the last one that tab started (after `/clear` or a new `claude`
+the tab is another session's), it gets an `ai-flows://focus?…` link that the
+helper opens:
+- **Terminal**: the tab itself, also in another window or a minimised one.
+  macOS asks once whether AI Flows may control Terminal; without that,
+  Terminal comes forward on the tab it was on.
+- **JetBrains IDEs** (PhpStorm, WebStorm, IntelliJ IDEA, …): the window of the
+  open project that holds the session's folder, from the IDE's own list of
+  open projects. The terminal tab inside it stays as it was.
+- **Other terminals and editors** (iTerm, Ghostty, VS Code, …): the app.
+
+Through your browser the app comes forward (the browser asks once about AI
+Flows); without asking, the tab is picked but the app may stay behind. A
+notification of a terminal session opens its tab too. A session that no longer
+runs in its tab gets its resume command instead.
 
 **Read and unread.** A session that finished a turn gets a blue dot, and it
 stays blue until you open it: in Claude (the app notes when you click a

@@ -176,6 +176,9 @@
 
   // The AI tool a session runs in: Claude, Codex, …
   function appOf(s) { return (s && s.toolName) || 'Claude'; }
+  // Where a click takes you: the AI tool's app, or the terminal or IDE a
+  // terminal session runs in.
+  function openerOf(s) { return (s && s.openIn) || appOf(s); }
 
   function shortPath(s) {
     return String(s || '').replace(/\/Users\/[^/\s]+/g, '~');
@@ -244,7 +247,7 @@
 
   function openButton(s, primary) {
     if (s.openUrl) {
-      return `<a class="btn ${primary ? 'primary' : ''}" href="${esc(s.openUrl)}" data-act="open" data-sid="${esc(s.id)}">${ICON_OPEN}Open in ${esc(appOf(s))}</a>`;
+      return `<a class="btn ${primary ? 'primary' : ''}" href="${esc(s.openUrl)}" data-act="open" data-sid="${esc(s.id)}">${ICON_OPEN}Open in ${esc(openerOf(s))}</a>`;
     }
     if (s.resumeCmd) {
       return `<button type="button" class="btn ${primary ? 'primary' : ''}" data-act="copy" data-sid="${esc(s.id)}" data-text="${esc(s.resumeCmd)}" title="${esc(s.resumeCmd)}">${ICON_COPY}Copy resume command</button>`;
@@ -313,7 +316,7 @@
     const app = appOf(s);
     const from = !(r.tree || '').split(' ').includes('sub') && parentOf(s);
     const open = s.openUrl
-      ? `<a class="srow-open" href="${esc(s.openUrl)}" data-act="open" data-sid="${esc(s.id)}" title="Open in ${esc(app)}" aria-label="${esc(`Open ${s.title} in ${app}`)}">${ICON_OPEN}</a>`
+      ? `<a class="srow-open" href="${esc(s.openUrl)}" data-act="open" data-sid="${esc(s.id)}" title="Open in ${esc(openerOf(s))}" aria-label="${esc(`Open ${s.title} in ${openerOf(s)}`)}">${ICON_OPEN}</a>`
       : s.resumeCmd
         ? `<button type="button" class="srow-open" data-act="copy" data-sid="${esc(s.id)}" data-text="${esc(s.resumeCmd)}" title="Copy resume command" aria-label="${esc(`Copy the resume command of ${s.title}`)}">${ICON_COPY}</button>`
         // Nothing to open: keep its place, so the times stay in one column.
@@ -1405,7 +1408,7 @@
     ctx.querySelector('.ctx-sep').hidden = !s && !(folder && group);
     item('closeall').hidden = !group;
     if (s) {
-      setText(item('open'), `Open in ${appOf(s)}`);
+      setText(item('open'), `Open in ${openerOf(s)}`);
       setText(item('mark'), needsReading(s) ? 'Mark as read' : 'Mark as unread');
       setText(item('star'), s.starred ? 'Remove star' : 'Star');
     }

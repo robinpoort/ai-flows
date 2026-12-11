@@ -31,11 +31,35 @@ for p in /usr/bin/jq /opt/homebrew/bin/jq /usr/local/bin/jq; do
 done
 [ -n "$JQ" ] || exit 0
 
+# Which app and terminal tab a session runs in, so a click in the dashboard can
+# bring that window forward: the app that started the shell (macOS hands its
+# bundle id down) and the terminal of this hook or the process that started
+# it. Only when a session starts or you send it something, which is when you
+# are at that terminal.
+ctty() {
+  p=$$
+  for _ in 1 2 3; do
+    set -- $(/bin/ps -o tty=,ppid= -p "$p" 2>/dev/null)
+    case "${1:-}" in ttys[0-9]*) echo "$1"; return ;; esac
+    p=${2:-1}
+    [ "$p" -gt 1 ] 2>/dev/null || return
+  done
+}
+input=$(/bin/cat)
+host=""
+tty=""
+case "$input" in
+  *'"SessionStart"'*|*'"UserPromptSubmit"'*)
+    tty=$(ctty)
+    [ -n "$tty" ] && host="${__CFBundleIdentifier:-}" ;;
+esac
+
 # HOME=/var/empty: jq would otherwise load ~/.jq, and HOME comes from Claude's
 # environment. lockf: concurrent hooks append at once, and lines over ~4 KB
 # would interleave. Every value is clipped before any regex runs: jq's gsub is
 # quadratic, and a tool input can be a 100 KB heredoc.
-HOME=/var/empty /usr/bin/lockf -k -t 5 "$dir/.lock" "$JQ" -c --arg ep "${CLAUDE_CODE_ENTRYPOINT:-}" --arg src "$src" '
+printf '%s' "$input" | HOME=/var/empty /usr/bin/lockf -k -t 5 "$dir/.lock" "$JQ" -c \
+  --arg ep "${CLAUDE_CODE_ENTRYPOINT:-}" --arg src "$src" --arg host "$host" --arg tty "$tty" '
   def clip($n): if type == "string" and length > $n then .[0:$n] + "…" else . end;
   def summary:
     if type == "object" then
@@ -55,7 +79,9 @@ HOME=/var/empty /usr/bin/lockf -k -t 5 "$dir/.lock" "$JQ" -c --arg ep "${CLAUDE_
       ep: (if $src == "" then $ep else "" end),
       src: $src,
       aid: .agent_id,
-      atype: .agent_type
+      atype: .agent_type,
+      host: $host,
+      tty: $tty
     }
   + ( if $ev == "UserPromptSubmit" then {prompt: (.prompt | tostring | clip(600))}
       elif .tool_name != null then
